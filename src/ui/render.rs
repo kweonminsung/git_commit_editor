@@ -1,7 +1,9 @@
 use ratatui::{
     Frame,
     layout::{
-        Alignment, Constraint::{self, Fill, Length, Ratio}, Flex, Layout, Rect
+        Alignment,
+        Constraint::{self, Fill, Length, Ratio},
+        Flex, Layout, Rect,
     },
     style::{Color, Style},
     symbols::scrollbar,
@@ -9,7 +11,7 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation},
 };
 
-use crate::ui::types::FocusedArea;
+use crate::ui::types::{FocusedArea, FocusedEditMessageArea};
 
 use super::{App, Mode};
 
@@ -74,23 +76,27 @@ fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
             );
 
             if index == app.graph_area_scroll {
-                ListItem::new(Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)))
-            }
-            else if item.selected {
-                ListItem::new(Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)))
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
+                )
+            } else if item.selected {
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)),
+                )
             } else {
-                ListItem::new(Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)))
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)),
+                )
             }
         })
         .collect();
 
-    let list = List::new(items)
-        .block(
-            Block::new()
+    let list = List::new(items).block(
+        Block::new()
             .borders(Borders::ALL)
             .title(" Commits ")
-            .title_alignment(Alignment::Center)
-        );
+            .title_alignment(Alignment::Center),
+    );
 
     app.graph_area_scroll_state = app
         .graph_area_scroll_state
@@ -130,44 +136,47 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
             );
 
             if app.focused_area == FocusedArea::GraphArea && index == app.graph_area_scroll {
-                ListItem::new(Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)))
-            }
-            else if item.selected {
-                ListItem::new(Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)))
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
+                )
+            } else if item.selected {
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)),
+                )
             } else {
-                ListItem::new(Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)))
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)),
+                )
             }
         })
         .collect();
 
-    let list_origin = List::new(items.clone())
-        .block(
-            Block::new()
+    let list_origin = List::new(items.clone()).block(
+        Block::new()
             .borders(Borders::ALL)
             .title(" Before ")
             .title_alignment(Alignment::Center)
-            .border_style(Style::default().fg(
-        if app.focused_area == FocusedArea::GraphArea {
+            .border_style(
+                Style::default().fg(if app.focused_area == FocusedArea::GraphArea {
                     Color::Yellow
                 } else {
                     Color::White
-                }
-            ))
-        );
+                }),
+            ),
+    );
 
     // TODO: Add item changing logic
     let changed_items = items;
 
-    let list_result = List::new(changed_items)
-        .block(
-            Block::new()
+    let list_result = List::new(changed_items).block(
+        Block::new()
             .borders(Borders::ALL)
             .title(" After ")
             .title_alignment(Alignment::Center)
-            .border_style(Style::default().fg(Color::Red).bg(Color::Reset))
-        );
+            .border_style(Style::default().fg(Color::Red).bg(Color::Reset)),
+    );
 
-    let horizontal = Layout::horizontal([Ratio(1, 2) ; 2]);
+    let horizontal = Layout::horizontal([Ratio(1, 2); 2]);
     let [origin_area, result_area] = horizontal.areas(area);
 
     app.graph_area_scroll_state = app
@@ -207,24 +216,20 @@ fn render_graph_info_area(frame: &mut Frame, area: Rect, selected_commit_cnt: us
 fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
     let border_block = Block::new()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(
-            if app.focused_area == FocusedArea::ControlArea {
+        .border_style(
+            Style::default().fg(if app.focused_area == FocusedArea::ControlArea {
                 Color::Yellow
             } else {
                 Color::White
-            },
-        ));
+            }),
+        );
 
     let inner_area = border_block.inner(area);
     frame.render_widget(border_block, area);
 
     match app.mode {
         Mode::EditMessage => {
-
-            let vertical = Layout::vertical([
-                Constraint::Length(3),
-                Constraint::Min(3),
-            ]);
+            let vertical = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]);
             let [checkboxes_area, input_area] = vertical.areas(inner_area);
 
             // Render checkboxes area
@@ -236,54 +241,120 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
                 Constraint::Length(5),
                 Constraint::Fill(1),
             ]);
-            let [_, use_regex_label_area, use_regex_checkbox_area, case_sensitive_label_area, case_sensitive_checkbox_area, _] = horizontal.areas(checkboxes_area);
+            let [
+                _,
+                use_regex_label_area,
+                use_regex_checkbox_area,
+                case_sensitive_label_area,
+                case_sensitive_checkbox_area,
+                _,
+            ] = horizontal.areas(checkboxes_area);
 
             // Use Regex checkbox
+            let use_regex_focused = app.focused_area == FocusedArea::ControlArea
+                && app.focused_edit_message_area == FocusedEditMessageArea::UseRegexCheckbox;
             let use_regex_label = Paragraph::new(Line::from("Use Regex "))
-                .alignment(Alignment::Right);
+                .alignment(Alignment::Right)
+                .style(if use_regex_focused {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    Style::default()
+                });
             frame.render_widget(use_regex_label, use_regex_label_area);
 
             let use_regex_checkbox_text = if app.use_regex_filter { "[x]" } else { "[ ]" };
             let use_regex_checkbox = Paragraph::new(Line::from(use_regex_checkbox_text))
-                .alignment(Alignment::Left);
+                .alignment(Alignment::Left)
+                .style(if use_regex_focused {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    Style::default()
+                });
             frame.render_widget(use_regex_checkbox, use_regex_checkbox_area);
 
             // Case Sensitive checkbox
+            let case_sensitive_focused = app.focused_area == FocusedArea::ControlArea
+                && app.focused_edit_message_area == FocusedEditMessageArea::CaseSensitiveCheckbox;
             let case_sensitive_label = Paragraph::new(Line::from("Case Sensitive "))
-                .alignment(Alignment::Right);
+                .alignment(Alignment::Right)
+                .style(if case_sensitive_focused {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    Style::default()
+                });
             frame.render_widget(case_sensitive_label, case_sensitive_label_area);
 
-            let case_sensitive_checkbox_text = if app.case_sensitive_filter { "[x]" } else { "[ ]" };
+            let case_sensitive_checkbox_text = if app.case_sensitive_filter {
+                "[x]"
+            } else {
+                "[ ]"
+            };
             let case_sensitive_checkbox = Paragraph::new(Line::from(case_sensitive_checkbox_text))
-                .alignment(Alignment::Left);
+                .alignment(Alignment::Left)
+                .style(if case_sensitive_focused {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    Style::default()
+                });
             frame.render_widget(case_sensitive_checkbox, case_sensitive_checkbox_area);
 
             // Render commit message input area
             let horizontal = Layout::horizontal([Ratio(1, 2); 2]);
             let [before_input_area, after_input_area] = horizontal.areas(input_area);
 
-            let before_input = Paragraph::new(app.commit_msg_before_input.as_str())
-                .block(
-                    Block::new()
-                        .borders(Borders::ALL)
-                        .title(" Filter by ")
-                        .title_alignment(Alignment::Center),
-                );
+            let before_focused = app.focused_area == FocusedArea::ControlArea
+                && app.focused_edit_message_area == FocusedEditMessageArea::BeforeInput;
+
+            // Add cursor to before input
+            let before_text_with_cursor = if before_focused {
+                let mut text = app.commit_msg_before_input.clone();
+                text.insert(app.before_input_cursor, '│');
+                text
+            } else {
+                app.commit_msg_before_input.clone()
+            };
+
+            let before_input = Paragraph::new(before_text_with_cursor.as_str()).block(
+                Block::new()
+                    .borders(Borders::ALL)
+                    .title(" Filter by ")
+                    .title_alignment(Alignment::Center)
+                    .border_style(if before_focused {
+                        Style::default().fg(Color::Yellow)
+                    } else {
+                        Style::default()
+                    }),
+            );
             frame.render_widget(before_input, before_input_area);
 
-            let after_input = Paragraph::new(app.commit_msg_after_input.as_str())
-                .block(
-                    Block::new()
-                        .borders(Borders::ALL)
-                        .title(" Replaced By ")
-                        .title_alignment(Alignment::Center),
-                );
+            let after_focused = app.focused_area == FocusedArea::ControlArea
+                && app.focused_edit_message_area == FocusedEditMessageArea::AfterInput;
+
+            // Add cursor to after input
+            let after_text_with_cursor = if after_focused {
+                let mut text = app.commit_msg_after_input.clone();
+                text.insert(app.after_input_cursor, '│');
+                text
+            } else {
+                app.commit_msg_after_input.clone()
+            };
+
+            let after_input = Paragraph::new(after_text_with_cursor.as_str()).block(
+                Block::new()
+                    .borders(Borders::ALL)
+                    .title(" Replaced By ")
+                    .title_alignment(Alignment::Center)
+                    .border_style(if after_focused {
+                        Style::default().fg(Color::Yellow)
+                    } else {
+                        Style::default()
+                    }),
+            );
             frame.render_widget(after_input, after_input_area);
         }
-        _ => { }
+        _ => {}
     }
 }
-
 
 fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(
@@ -291,7 +362,7 @@ fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
             Mode::ViewCommits => {
                 "View Mode: ↑ ↓ to move | Space to select | Enter to Edit | Esc to quit"
             }
-            Mode::EditMessage => "Edit Message Mode: Enter to save | Esc to cancel",
+            Mode::EditMessage => "Edit Message Mode: Tab to switch area | ↑ ↓ to navigate | ← → to move cursor | Space to toggle | Enter to save | Esc to cancel",
             Mode::EditSingleDate => "Edit Single Date Mode: Enter to save | Esc to cancel",
             Mode::EditMutipleDate => "Edit Multiple Date Mode: Enter to save | Esc to cancel",
         })

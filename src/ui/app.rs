@@ -3,7 +3,11 @@ use futures::{FutureExt, StreamExt};
 use ratatui::DefaultTerminal;
 
 use super::{CommitItem, Mode, render};
-use crate::{error::Error, git, ui::types::FocusedArea};
+use crate::{
+    error::Error,
+    git,
+    ui::types::{FocusedArea, FocusedEditMessageArea},
+};
 
 #[derive(Debug, Default)]
 pub struct App {
@@ -16,12 +20,12 @@ pub struct App {
     pub mode: Mode,
     /// Currently focused area(for Edit modes).
     pub focused_area: FocusedArea,
-
+    /// Currently focused control in control area (for EditMessage mode).
+    pub focused_edit_message_area: FocusedEditMessageArea,
     /// Scroll state for the graph area.
     pub graph_area_scroll_state: ratatui::widgets::ScrollbarState,
     /// Scroll position for the graph area.
     pub graph_area_scroll: usize,
-
     /// List of commit items.
     pub commit_items: Vec<CommitItem>,
     /// Total count of commit items.
@@ -32,6 +36,10 @@ pub struct App {
     /// Cursor position in edit mode select popup.
     pub edit_mode_select_popup_cursor: usize,
 
+    /// Cursor position in before input field.
+    pub before_input_cursor: usize,
+    /// Cursor position in after input field.
+    pub after_input_cursor: usize,
     /// Use regex filter in commit message editing.
     pub use_regex_filter: bool,
     /// Case sensitive filter in commit message editing.
@@ -104,7 +112,7 @@ impl App {
 
         if self.show_edit_mode_select_popup {
             match (key.modifiers, key.code) {
-                (_, KeyCode::Up | KeyCode::Down)=> {
+                (_, KeyCode::Up | KeyCode::Down) => {
                     self.edit_mode_select_popup_cursor =
                         match (selected_commit_cnt, self.edit_mode_select_popup_cursor) {
                             (1, 0) => 1,
@@ -141,47 +149,213 @@ impl App {
                     self.mode = Mode::ViewCommits;
                 }
                 self.focused_area = FocusedArea::ControlArea;
+                self.focused_edit_message_area = FocusedEditMessageArea::default();
             }
             (_, KeyCode::Tab | KeyCode::BackTab) => {
                 if self.mode == Mode::ViewCommits {
                     return;
                 }
 
+                // Navigate between areas
                 self.focused_area = match self.focused_area {
                     FocusedArea::GraphArea => FocusedArea::ControlArea,
                     FocusedArea::ControlArea => FocusedArea::GraphArea,
                 };
             }
             (_, KeyCode::Up) => {
-                if self.mode != Mode::ViewCommits && self.focused_area != FocusedArea::GraphArea {
+                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                    // Navigate within EditMessage control area
+                    self.focused_edit_message_area = match self.focused_edit_message_area {
+                        FocusedEditMessageArea::UseRegexCheckbox => {
+                            FocusedEditMessageArea::AfterInput
+                        }
+                        FocusedEditMessageArea::CaseSensitiveCheckbox => {
+                            FocusedEditMessageArea::UseRegexCheckbox
+                        }
+                        FocusedEditMessageArea::BeforeInput => {
+                            FocusedEditMessageArea::CaseSensitiveCheckbox
+                        }
+                        FocusedEditMessageArea::AfterInput => FocusedEditMessageArea::BeforeInput,
+                    };
+                } else if self.mode != Mode::ViewCommits
+                    && self.focused_area != FocusedArea::GraphArea
+                {
                     return;
-                }
-                if self.graph_area_scroll > 0 {
+                } else if self.graph_area_scroll > 0 {
                     self.graph_area_scroll -= 1;
                     self.graph_area_scroll_state = self
                         .graph_area_scroll_state
                         .position(self.graph_area_scroll);
                 }
-            },
+            }
             (_, KeyCode::Down) => {
-                if self.mode != Mode::ViewCommits && self.focused_area != FocusedArea::GraphArea {
+                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                    // Navigate within EditMessage control area
+                    self.focused_edit_message_area = match self.focused_edit_message_area {
+                        FocusedEditMessageArea::UseRegexCheckbox => {
+                            FocusedEditMessageArea::CaseSensitiveCheckbox
+                        }
+                        FocusedEditMessageArea::CaseSensitiveCheckbox => {
+                            FocusedEditMessageArea::BeforeInput
+                        }
+                        FocusedEditMessageArea::BeforeInput => FocusedEditMessageArea::AfterInput,
+                        FocusedEditMessageArea::AfterInput => {
+                            FocusedEditMessageArea::UseRegexCheckbox
+                        }
+                    };
+                } else if self.mode != Mode::ViewCommits
+                    && self.focused_area != FocusedArea::GraphArea
+                {
                     return;
-                }
-                if self.graph_area_scroll + 1 < self.commit_items_cnt {
+                } else if self.graph_area_scroll + 1 < self.commit_items_cnt {
                     self.graph_area_scroll += 1;
                     self.graph_area_scroll_state = self
                         .graph_area_scroll_state
                         .position(self.graph_area_scroll);
                 }
-            },
-            (_, KeyCode::Char(' ')) => match self.mode {
-                Mode::ViewCommits => {
+            }
+            (_, KeyCode::Left) => {
+                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                    match self.focused_edit_message_area {
+                        FocusedEditMessageArea::BeforeInput => {
+                            if self.before_input_cursor > 0 {
+                                self.before_input_cursor -= 1;
+                            }
+                        }
+                        FocusedEditMessageArea::AfterInput => {
+                            if self.after_input_cursor > 0 {
+                                self.after_input_cursor -= 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            (_, KeyCode::Right) => {
+                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                    match self.focused_edit_message_area {
+                        FocusedEditMessageArea::BeforeInput => {
+                            if self.before_input_cursor < self.commit_msg_before_input.len() {
+                                self.before_input_cursor += 1;
+                            }
+                        }
+                        FocusedEditMessageArea::AfterInput => {
+                            if self.after_input_cursor < self.commit_msg_after_input.len() {
+                                self.after_input_cursor += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            (_, KeyCode::Home) => {
+                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                    match self.focused_edit_message_area {
+                        FocusedEditMessageArea::BeforeInput => {
+                            self.before_input_cursor = 0;
+                        }
+                        FocusedEditMessageArea::AfterInput => {
+                            self.after_input_cursor = 0;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            (_, KeyCode::End) => {
+                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                    match self.focused_edit_message_area {
+                        FocusedEditMessageArea::BeforeInput => {
+                            self.before_input_cursor = self.commit_msg_before_input.len();
+                        }
+                        FocusedEditMessageArea::AfterInput => {
+                            self.after_input_cursor = self.commit_msg_after_input.len();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            (_, KeyCode::Char(' ')) => {
+                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                    // Toggle checkbox or add space to input
+                    match self.focused_edit_message_area {
+                        FocusedEditMessageArea::UseRegexCheckbox => {
+                            self.use_regex_filter = !self.use_regex_filter;
+                        }
+                        FocusedEditMessageArea::CaseSensitiveCheckbox => {
+                            self.case_sensitive_filter = !self.case_sensitive_filter;
+                        }
+                        FocusedEditMessageArea::BeforeInput => {
+                            self.commit_msg_before_input
+                                .insert(self.before_input_cursor, ' ');
+                            self.before_input_cursor += 1;
+                        }
+                        FocusedEditMessageArea::AfterInput => {
+                            self.commit_msg_after_input
+                                .insert(self.after_input_cursor, ' ');
+                            self.after_input_cursor += 1;
+                        }
+                    }
+                } else if self.mode == Mode::ViewCommits {
                     if let Some(item) = self.commit_items.get_mut(self.graph_area_scroll) {
                         item.selected = !item.selected;
                     }
                 }
-                _ => return,
-            },
+            }
+            (_, KeyCode::Char(c)) => {
+                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                    match self.focused_edit_message_area {
+                        FocusedEditMessageArea::BeforeInput => {
+                            self.commit_msg_before_input
+                                .insert(self.before_input_cursor, c);
+                            self.before_input_cursor += 1;
+                        }
+                        FocusedEditMessageArea::AfterInput => {
+                            self.commit_msg_after_input
+                                .insert(self.after_input_cursor, c);
+                            self.after_input_cursor += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            (_, KeyCode::Backspace) => {
+                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                    match self.focused_edit_message_area {
+                        FocusedEditMessageArea::BeforeInput => {
+                            if self.before_input_cursor > 0 {
+                                self.before_input_cursor -= 1;
+                                self.commit_msg_before_input
+                                    .remove(self.before_input_cursor);
+                            }
+                        }
+                        FocusedEditMessageArea::AfterInput => {
+                            if self.after_input_cursor > 0 {
+                                self.after_input_cursor -= 1;
+                                self.commit_msg_after_input.remove(self.after_input_cursor);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            (_, KeyCode::Delete) => {
+                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                    match self.focused_edit_message_area {
+                        FocusedEditMessageArea::BeforeInput => {
+                            if self.before_input_cursor < self.commit_msg_before_input.len() {
+                                self.commit_msg_before_input
+                                    .remove(self.before_input_cursor);
+                            }
+                        }
+                        FocusedEditMessageArea::AfterInput => {
+                            if self.after_input_cursor < self.commit_msg_after_input.len() {
+                                self.commit_msg_after_input.remove(self.after_input_cursor);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
             (_, KeyCode::Enter) => match self.mode {
                 Mode::ViewCommits => {
                     if selected_commit_cnt == 0 {

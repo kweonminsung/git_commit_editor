@@ -24,6 +24,19 @@ impl Default for FocusedArea {
     }
 }
 
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum FocusedEditMessageArea {
+    UseRegexCheckbox,
+    CaseSensitiveCheckbox,
+    BeforeInput,
+    AfterInput,
+}
+impl Default for FocusedEditMessageArea {
+    fn default() -> Self {
+        FocusedEditMessageArea::UseRegexCheckbox
+    }
+}
+
 #[derive(Debug)]
 pub struct CommitItem {
     pub selected: bool,
