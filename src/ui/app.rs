@@ -60,6 +60,19 @@ impl App {
         Self::default()
     }
 
+    /// Convert character index to byte index for UTF-8 strings
+    fn char_to_byte_index(s: &str, char_idx: usize) -> usize {
+        s.char_indices()
+            .nth(char_idx)
+            .map(|(byte_idx, _)| byte_idx)
+            .unwrap_or(s.len())
+    }
+
+    /// Get character count of a string
+    fn char_count(s: &str) -> usize {
+        s.chars().count()
+    }
+
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<(), Error> {
         self.running = true;
 
@@ -235,12 +248,14 @@ impl App {
                 if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
-                            if self.before_input_cursor < self.commit_msg_before_input.len() {
+                            let char_len = Self::char_count(&self.commit_msg_before_input);
+                            if self.before_input_cursor < char_len {
                                 self.before_input_cursor += 1;
                             }
                         }
                         FocusedEditMessageArea::AfterInput => {
-                            if self.after_input_cursor < self.commit_msg_after_input.len() {
+                            let char_len = Self::char_count(&self.commit_msg_after_input);
+                            if self.after_input_cursor < char_len {
                                 self.after_input_cursor += 1;
                             }
                         }
@@ -265,10 +280,10 @@ impl App {
                 if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
-                            self.before_input_cursor = self.commit_msg_before_input.len();
+                            self.before_input_cursor = Self::char_count(&self.commit_msg_before_input);
                         }
                         FocusedEditMessageArea::AfterInput => {
-                            self.after_input_cursor = self.commit_msg_after_input.len();
+                            self.after_input_cursor = Self::char_count(&self.commit_msg_after_input);
                         }
                         _ => {}
                     }
@@ -285,13 +300,13 @@ impl App {
                             self.case_sensitive_filter = !self.case_sensitive_filter;
                         }
                         FocusedEditMessageArea::BeforeInput => {
-                            self.commit_msg_before_input
-                                .insert(self.before_input_cursor, ' ');
+                            let byte_idx = Self::char_to_byte_index(&self.commit_msg_before_input, self.before_input_cursor);
+                            self.commit_msg_before_input.insert(byte_idx, ' ');
                             self.before_input_cursor += 1;
                         }
                         FocusedEditMessageArea::AfterInput => {
-                            self.commit_msg_after_input
-                                .insert(self.after_input_cursor, ' ');
+                            let byte_idx = Self::char_to_byte_index(&self.commit_msg_after_input, self.after_input_cursor);
+                            self.commit_msg_after_input.insert(byte_idx, ' ');
                             self.after_input_cursor += 1;
                         }
                     }
@@ -305,13 +320,13 @@ impl App {
                 if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
-                            self.commit_msg_before_input
-                                .insert(self.before_input_cursor, c);
+                            let byte_idx = Self::char_to_byte_index(&self.commit_msg_before_input, self.before_input_cursor);
+                            self.commit_msg_before_input.insert(byte_idx, c);
                             self.before_input_cursor += 1;
                         }
                         FocusedEditMessageArea::AfterInput => {
-                            self.commit_msg_after_input
-                                .insert(self.after_input_cursor, c);
+                            let byte_idx = Self::char_to_byte_index(&self.commit_msg_after_input, self.after_input_cursor);
+                            self.commit_msg_after_input.insert(byte_idx, c);
                             self.after_input_cursor += 1;
                         }
                         _ => {}
@@ -324,14 +339,15 @@ impl App {
                         FocusedEditMessageArea::BeforeInput => {
                             if self.before_input_cursor > 0 {
                                 self.before_input_cursor -= 1;
-                                self.commit_msg_before_input
-                                    .remove(self.before_input_cursor);
+                                let byte_idx = Self::char_to_byte_index(&self.commit_msg_before_input, self.before_input_cursor);
+                                self.commit_msg_before_input.remove(byte_idx);
                             }
                         }
                         FocusedEditMessageArea::AfterInput => {
                             if self.after_input_cursor > 0 {
                                 self.after_input_cursor -= 1;
-                                self.commit_msg_after_input.remove(self.after_input_cursor);
+                                let byte_idx = Self::char_to_byte_index(&self.commit_msg_after_input, self.after_input_cursor);
+                                self.commit_msg_after_input.remove(byte_idx);
                             }
                         }
                         _ => {}
@@ -342,14 +358,17 @@ impl App {
                 if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
-                            if self.before_input_cursor < self.commit_msg_before_input.len() {
-                                self.commit_msg_before_input
-                                    .remove(self.before_input_cursor);
+                            let char_len = Self::char_count(&self.commit_msg_before_input);
+                            if self.before_input_cursor < char_len {
+                                let byte_idx = Self::char_to_byte_index(&self.commit_msg_before_input, self.before_input_cursor);
+                                self.commit_msg_before_input.remove(byte_idx);
                             }
                         }
                         FocusedEditMessageArea::AfterInput => {
-                            if self.after_input_cursor < self.commit_msg_after_input.len() {
-                                self.commit_msg_after_input.remove(self.after_input_cursor);
+                            let char_len = Self::char_count(&self.commit_msg_after_input);
+                            if self.after_input_cursor < char_len {
+                                let byte_idx = Self::char_to_byte_index(&self.commit_msg_after_input, self.after_input_cursor);
+                                self.commit_msg_after_input.remove(byte_idx);
                             }
                         }
                         _ => {}

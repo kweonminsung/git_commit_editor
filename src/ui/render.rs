@@ -1,9 +1,7 @@
 use ratatui::{
     Frame,
     layout::{
-        Alignment,
-        Constraint::{self, Fill, Length, Ratio},
-        Flex, Layout, Rect,
+        Alignment, Constraint::{self, Fill, Length, Ratio}, Flex, Layout, Rect
     },
     style::{Color, Style},
     symbols::scrollbar,
@@ -14,6 +12,14 @@ use ratatui::{
 use crate::ui::types::{FocusedArea, FocusedEditMessageArea};
 
 use super::{App, Mode};
+
+/// Convert character index to byte index for UTF-8 strings
+fn char_to_byte_index(s: &str, char_idx: usize) -> usize {
+    s.char_indices()
+        .nth(char_idx)
+        .map(|(byte_idx, _)| byte_idx)
+        .unwrap_or(s.len())
+}
 
 pub fn draw(app: &mut App, frame: &mut Frame) {
     let selected_commit_cnt = app.count_selected_commits();
@@ -348,7 +354,8 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
             // Add cursor to before input
             let before_text_with_cursor = if before_focused {
                 let mut text = app.commit_msg_before_input.clone();
-                text.insert(app.before_input_cursor, '│');
+                let byte_idx = char_to_byte_index(&text, app.before_input_cursor);
+                text.insert(byte_idx, '│');
                 text
             } else {
                 app.commit_msg_before_input.clone()
@@ -373,7 +380,8 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
             // Add cursor to after input
             let after_text_with_cursor = if after_focused {
                 let mut text = app.commit_msg_after_input.clone();
-                text.insert(app.after_input_cursor, '│');
+                let byte_idx = char_to_byte_index(&text, app.after_input_cursor);
+                text.insert(byte_idx, '│');
                 text
             } else {
                 app.commit_msg_after_input.clone()
