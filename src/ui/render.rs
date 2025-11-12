@@ -1,8 +1,7 @@
 use ratatui::{
     Frame,
     layout::{
-        Constraint::{Fill, Length},
-        Flex, Layout, Rect,
+        Alignment, Constraint::{Fill, Length, Ratio}, Flex, Layout, Rect
     },
     style::{Color, Style},
     symbols::scrollbar,
@@ -75,21 +74,23 @@ fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
             );
 
             if index == app.graph_area_scroll {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
-                )
+                ListItem::new(Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)))
             }
             else if item.selected {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)),
-                )
+                ListItem::new(Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)))
             } else {
-                ListItem::new(Line::from(text))
+                ListItem::new(Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)))
             }
         })
         .collect();
 
-    let list = List::new(items).block(Block::new().borders(Borders::ALL));
+    let list = List::new(items)
+        .block(
+            Block::new()
+            .borders(Borders::ALL)
+            .title(" Commits ")
+            .title_alignment(Alignment::Center)
+        );
 
     app.graph_area_scroll_state = app
         .graph_area_scroll_state
@@ -129,27 +130,45 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
             );
 
             if app.focused_area == FocusedArea::GraphArea && index == app.graph_area_scroll {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
-                )
+                ListItem::new(Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)))
             }
             else if item.selected {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)),
-                )
+                ListItem::new(Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)))
             } else {
                 ListItem::new(Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)))
             }
         })
         .collect();
 
-    let list = List::new(items).block(Block::new().borders(Borders::ALL).border_style(Style::default().fg(
+    let list_origin = List::new(items.clone())
+        .block(
+            Block::new()
+            .borders(Borders::ALL)
+            .title(" Before ")
+            .title_alignment(Alignment::Center)
+            .border_style(Style::default().fg(
         if app.focused_area == FocusedArea::GraphArea {
-            Color::Yellow
-        } else {
-            Color::White
-        }
-    )));
+                    Color::Yellow
+                } else {
+                    Color::White
+                }
+            ))
+        );
+
+    // TODO: Add item changing logic
+    let changed_items = items;
+
+    let list_result = List::new(changed_items)
+        .block(
+            Block::new()
+            .borders(Borders::ALL)
+            .title(" After ")
+            .title_alignment(Alignment::Center)
+            .border_style(Style::default().fg(Color::Red).bg(Color::Reset))
+        );
+
+    let horizontal = Layout::horizontal([Ratio(1, 2) ; 2]);
+    let [origin_area, result_area] = horizontal.areas(area);
 
     app.graph_area_scroll_state = app
         .graph_area_scroll_state
@@ -157,17 +176,20 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
         .viewport_content_length(visible_cnt)
         .position(app.graph_area_scroll);
 
-    frame.render_widget(list, area);
+    // Render original graph area
+    frame.render_widget(list_origin, origin_area);
     frame.render_stateful_widget(
         Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .symbols(scrollbar::VERTICAL)
             .begin_symbol(None)
             .track_symbol(None)
             .end_symbol(None),
-        area,
+        origin_area,
         &mut app.graph_area_scroll_state,
     );
 
+    // Render result graph area
+    frame.render_widget(list_result, result_area);
 }
 
 fn render_graph_info_area(frame: &mut Frame, area: Rect, selected_commit_cnt: usize) {
