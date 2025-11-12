@@ -1,6 +1,7 @@
 mod cli;
 mod ui;
 mod git;
+mod error;
 
 // use crate::ui::App;
 

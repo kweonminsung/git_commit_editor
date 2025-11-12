@@ -1,0 +1,10 @@
+use thiserror::Error;
+
+#[derive(Error, Debug)]
+pub enum Error {
+    #[error("{0}")]
+    PathNotExists(String),
+
+    #[error("{0}")]
+    GitNotOpened(String),
+}

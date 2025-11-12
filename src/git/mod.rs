@@ -2,13 +2,15 @@ use tokio::sync::{Mutex};
 
 use git2::Repository;
 
+use crate::error::Error;
+
 lazy_static::lazy_static! {
-    pub static ref REPOSITORY: Mutex<Option<Repository>> = Mutex::new(None);
+    static ref REPOSITORY: Mutex<Option<Repository>> = Mutex::new(None);
 }
 
-pub async fn open_git_repo(path: &str) -> Result<(), String> {
+pub async fn open_repository(path: &str) -> Result<(), Error> {
     let rep = Repository::open(path)
-    .map_err(|e| format!("Failed to open Git repository at {}: {}", path, e))?;
+    .map_err(|e| Error::GitNotOpened(format!("Failed to open Git repository at {}: {}", path, e)))?;
 
     // dbg!(&rep.path());
 
@@ -17,3 +19,9 @@ pub async fn open_git_repo(path: &str) -> Result<(), String> {
     
     Ok(())
 }
+
+// pub async fn get_repository() -> Result<Repository, Error> {
+//     let repo_lock = REPOSITORY.lock().await;
+
+
+// }

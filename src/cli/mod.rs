@@ -3,7 +3,7 @@ mod help;
 use clap::{Parser, Subcommand};
 use tokio::fs;
 
-use crate::git;
+use crate::{error::Error, git};
 
 #[derive(Parser, Debug)]
 #[command(name = "git commit editor", version, about)]
@@ -27,10 +27,10 @@ pub async fn execute() {
         }
         None => {
             if let Some(path) = args.path {
-                print!("Opening repository at path: {}", path);
+                println!("Opening repository at path: {}", path);
                 verify_path(&path).await
             } else {
-                print!("Opening repository at current directory");
+                println!("Opening repository at current directory.");
                 verify_path(".").await
             }
         }
@@ -40,17 +40,17 @@ pub async fn execute() {
     }
 }
 
-async fn verify_path(path: &str) -> Result<(), String> {
+async fn verify_path(path: &str) -> Result<(), Error> {
     match fs::try_exists(path).await {
         Ok(exists) => {
             if exists {
                 Ok(())
             } else {
-                Err(format!("Path does not exist: {}", path))
+                Err(Error::PathNotExists(format!("The specified path does not exist: {}", path)))
             }
         }
-        Err(e) => Err(format!("Failed to verify path {}: {}", path, e)),
+        Err(e) => Err(Error::PathNotExists(format!("Failed to verify path {}: {}", path, e))),
     }?;
 
-    git::open_git_repo(path).await   
+    git::open_repository(path).await   
 }
