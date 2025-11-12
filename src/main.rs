@@ -1,3 +1,5 @@
+mod ui;
+
 use crossterm::event::{self, Event};
 use ratatui::{text::Text, Frame};
 
