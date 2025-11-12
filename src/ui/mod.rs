@@ -1,22 +1,24 @@
 mod handler;
 
-use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::{event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers}};
 use futures::{FutureExt, StreamExt};
 use ratatui::{
-    DefaultTerminal, Frame, layout::{Constraint::{Fill, Length}, Layout}, style::{Color, Style}, symbols::scrollbar, text::Line, widgets::{Block, Borders, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState}
+    DefaultTerminal, Frame, layout::{Constraint::{self, Fill, Length}, Flex, Layout, Rect}, style::{Color, Style}, symbols::scrollbar, text::Line, widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState}
 };
 
 use crate::{error::Error, git::Commit};
 use crate::git;
 
 #[derive(Debug, PartialEq)]
-pub enum FocusArea {
-    Graph,
-    Control,
+pub enum Mode {
+    ViewCommits,
+    EditMessage,
+    EditDate,
+    EditMutipleDate,
 }
-impl Default for FocusArea {
+impl Default for Mode {
     fn default() -> Self {
-        FocusArea::Graph
+        Mode::ViewCommits
     }
 }
 
@@ -33,8 +35,8 @@ pub struct App {
     // Event stream.
     event_stream: EventStream,
 
-    /// Currently focused area index.
-    focus_area: FocusArea,
+    /// Current mode.
+    mode: Mode,
     /// Scroll state for the graph area.
     graph_area_scroll_state: ScrollbarState,
     /// Scroll position for the graph area.
@@ -44,6 +46,16 @@ pub struct App {
     commit_items: Vec<CommitItem>,
     /// Total count of commit items.
     commit_items_cnt: usize,
+
+    /// Show edit mode select popup.
+    show_edit_mode_select_popup: bool,
+    /// Cursor position in edit mode select popup.
+    edit_mode_select_popup_cursor: usize,
+
+    /// Show alert popup.
+    show_alert_popup: bool,
+    /// Alert message.
+    alert_popup_message: String,
 }
 
 impl App {
@@ -73,15 +85,30 @@ impl App {
         Ok(())
     }
 
+    fn count_selected_commits(&self) -> usize {
+        self.commit_items.iter().filter(|item| item.selected).count()
+    }
+
     #[clippy::too_many_lines]
     fn draw(&mut self, frame: &mut Frame) {
+        let selected_commit_cnt = self.count_selected_commits();
+
         let vertical = Layout::vertical([
             Fill(1),
-            Length(10),
+            if self.mode == Mode::ViewCommits {
+                Length(1)
+            } else {
+                Length(0)
+            },
+            if self.mode != Mode::ViewCommits {
+                Length(10)
+            } else {
+                Length(0)
+            },
             Length(1)
         ]);
 
-        let [graph_area, control_area, footer_area] = vertical.areas(frame.area());
+        let [graph_area, graph_info_area, control_area, footer_area] = vertical.areas(frame.area());
 
         let visible_cnt = graph_area.height.saturating_sub(2) as usize;
         let start = self.graph_area_scroll.min(self.commit_items_cnt.saturating_sub(visible_cnt));
@@ -95,7 +122,7 @@ impl App {
                 let index = start + i;
                 let text = format!("{}  {} | {}", if item.selected {"🗹"} else {"☐"}, item.commit.date.format("%b %d %Y %H:%M:%S"), item.commit.message);
 
-                if index == self.graph_area_scroll && self.focus_area == FocusArea::Graph {
+                if index == self.graph_area_scroll && self.mode == Mode::ViewCommits {
                     ListItem::new(Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)))
                 } else {
                     ListItem::new(Line::from(text))
@@ -125,6 +152,13 @@ impl App {
             &mut self.graph_area_scroll_state,
         );
 
+        // Graph info area
+        frame.render_widget(
+                Line::from(if selected_commit_cnt == 0 { "No commits selected.".to_string() } else { format!("{} commit(s) selected.", selected_commit_cnt) })
+                .centered(),
+            graph_info_area,
+        );
+
         // Control area
         frame.render_widget(
              Paragraph::new(vec![
@@ -139,13 +173,52 @@ impl App {
         // Footer area
         frame.render_widget(
             Line::from(
-                match self.focus_area {
-                    FocusArea::Graph => "Graph Area: Tab to switch focus | ↑ ↓ to scroll | Space to select | Enter to edit | q to quit",
-                    FocusArea::Control => "Control Area: Tab to switch focus | Enter to save | q to quit",
+                match self.mode {
+                    Mode::ViewCommits => "View Mode: ↑ ↓ to scroll | Space to select | Enter to Edit | q to quit",
+                    Mode::EditMessage => "Edit Message Mode: Enter to save",
+                    Mode::EditDate => "Edit Date Mode: Enter to save",
+                    Mode::EditMutipleDate => "Edit Date(Multiple) Mode: Enter to save",
                 }
             ).centered(),
             footer_area,
         );
+
+        // Edit mode select popup
+        if self.show_edit_mode_select_popup {
+            frame.render_widget(Clear, frame.area());
+
+            let area = popup_area(frame.area(), 40, 7);
+            let text = Paragraph::new(vec![
+                Line::from("Edit Commit Message").centered().
+                    style(if self.edit_mode_select_popup_cursor == 0 { Style::default().fg(Color::Yellow) } else { Style::default() }),
+                Line::from("Edit Commit Date").centered()
+                    .style(if self.edit_mode_select_popup_cursor == 1 { Style::default().fg(Color::Yellow) } else { Style::default() }),
+                Line::from("Edit Commit Date (Multiple)").centered()
+                    .style(if self.edit_mode_select_popup_cursor == 2 { Style::default().fg(Color::Yellow) } else { Style::default() }),
+                Line::from(""),
+                Line::from("(Esc to cancel)").centered(),
+            ])
+                .centered()
+                .block(Block::new().borders(Borders::ALL).title(Line::from(" Select Edit Mode ").centered()));
+
+            frame.render_widget(text, area);
+        }
+
+        // Alert popup
+        if self.show_alert_popup {
+            frame.render_widget(Clear, frame.area());
+
+            let area = popup_area(frame.area(), 50, 5);
+            let text = Paragraph::new(vec![
+                Line::from(self.alert_popup_message.clone()).centered(),
+                Line::from(""),
+                Line::from("(Enter or Esc)").centered(),
+            ])
+                .centered()
+                .block(Block::new().borders(Borders::ALL).title(Line::from(" Alert ").centered()));
+
+            frame.render_widget(text, area);
+        }
     }
 
     async fn handle_crossterm_events(&mut self) -> Result<(), Error> {
@@ -167,46 +240,133 @@ impl App {
     }
 
     fn on_key_event(&mut self, key: KeyEvent) {
+        if self.show_alert_popup {
+            if key.code == KeyCode::Enter || key.code == KeyCode::Esc {
+                self.clear_alert_popup();
+            }
+            return;
+        }
+
+        if self.show_edit_mode_select_popup {
+            match (key.modifiers, key.code) {
+                (_, KeyCode::Up) => {
+                    if self.edit_mode_select_popup_cursor > 0 {
+                        self.edit_mode_select_popup_cursor -= 1;
+                    }
+                },
+                (_, KeyCode::Down) => {
+                    if self.edit_mode_select_popup_cursor < 2 {
+                        self.edit_mode_select_popup_cursor += 1;
+                    }
+                },
+                (_, KeyCode::Enter) => {
+                    match self.edit_mode_select_popup_cursor {
+                        0 => self.mode = Mode::EditMessage,
+                        1 => self.mode = Mode::EditDate,
+                        2 => self.mode = Mode::EditMutipleDate,
+                        _ => {}
+                    }
+                    self.clear_edit_mode_select_popup();
+                },
+                (_, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
+                    self.clear_edit_mode_select_popup();
+                },
+                _ => {}
+            }
+            return;
+        }
+
         match (key.modifiers, key.code) {
-            (_, KeyCode::Esc | KeyCode::Char('q')) | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => self.quit(),
+            (_, KeyCode::Esc | KeyCode::Char('q')) | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => {
+                if self.mode == Mode::ViewCommits {
+                    self.quit();
+                } else {
+                    self.mode = Mode::ViewCommits;
+                }
+            },
             (_, KeyCode::Tab) => {
-                self.focus_area = match self.focus_area {
-                    FocusArea::Graph => FocusArea::Control,
-                    FocusArea::Control => FocusArea::Graph,
-                };
             },
             (_, KeyCode::BackTab) => {
-                self.focus_area = match self.focus_area {
-                    FocusArea::Graph => FocusArea::Control,
-                    FocusArea::Control => FocusArea::Graph,
-                };
             },
             (_, KeyCode::Up) => {
-                if self.focus_area == FocusArea::Graph && self.graph_area_scroll > 0 {
-                    self.graph_area_scroll -= 1;
-                    self.graph_area_scroll_state = self.graph_area_scroll_state.position(self.graph_area_scroll);
+                match self.mode{
+                    Mode::ViewCommits => {
+                        if self.graph_area_scroll > 0 {
+                            self.graph_area_scroll -= 1;
+                            self.graph_area_scroll_state = self.graph_area_scroll_state.position(self.graph_area_scroll);
+                        }
+                    },
+                    Mode::EditMessage | Mode::EditDate | Mode::EditMutipleDate => return,
                 }
             },
             (_, KeyCode::Down) => {
-                if self.focus_area == FocusArea::Graph && self.graph_area_scroll + 1 < self.commit_items_cnt {
-                    self.graph_area_scroll += 1;
-                    self.graph_area_scroll_state = self.graph_area_scroll_state.position(self.graph_area_scroll);
+                match self.mode{
+                    Mode::ViewCommits => {
+                        if self.graph_area_scroll + 1 < self.commit_items_cnt {
+                            self.graph_area_scroll += 1;
+                            self.graph_area_scroll_state = self.graph_area_scroll_state.position(self.graph_area_scroll);
+                        }
+                    },
+                    Mode::EditMessage | Mode::EditDate | Mode::EditMutipleDate => return,
                 }
             },
             (_, KeyCode::Char(' ')) => {
-                if self.focus_area == FocusArea::Graph {
-                    if let Some(item) = self.commit_items.get_mut(self.graph_area_scroll) {
-                        item.selected = !item.selected;
-                    }
+                match self.mode{
+                    Mode::ViewCommits => {
+                        if let Some(item) = self.commit_items.get_mut(self.graph_area_scroll) {
+                            item.selected = !item.selected;
+                        }
+                    },
+                    Mode::EditMessage | Mode::EditDate | Mode::EditMutipleDate => return,
+                }
+            },
+            (_, KeyCode::Enter) => {
+                match self.mode{
+                    Mode::ViewCommits => {
+                        if self.count_selected_commits() == 0 {
+                            self.set_alert_popup("Please select at least one commit to edit.".to_string());
+                            return;
+                        }
+                        self.set_edit_mode_select_popup();
+                    },
+                    Mode::EditMessage | Mode::EditDate | Mode::EditMutipleDate => {
+                        self.mode = Mode::ViewCommits;
+                    },
                 }
             },
             _ => {}
         }
     }
 
+    fn set_edit_mode_select_popup(&mut self) {
+        self.show_edit_mode_select_popup = true;
+    }
+
+    fn clear_edit_mode_select_popup(&mut self) {
+        self.show_edit_mode_select_popup = false;
+    }
+
+    fn set_alert_popup(&mut self, message: String) {
+        self.alert_popup_message = message;
+        self.show_alert_popup = true;
+    }
+
+    fn clear_alert_popup(&mut self) {
+        self.show_alert_popup = false;
+        self.alert_popup_message.clear();
+    }
+
     fn quit(&mut self) {
         self.running = false;
     }
+}
+
+fn popup_area(area: Rect, width: u16, height: u16) -> Rect {
+    let vertical = Layout::vertical([Constraint::Length(height)]).flex(Flex::Center);
+    let horizontal = Layout::horizontal([Constraint::Length(width)]).flex(Flex::Center);
+    let [area] = vertical.areas(area);
+    let [area] = horizontal.areas(area);
+    area
 }
 
 pub async fn initialize() -> Result<(), Error> {
