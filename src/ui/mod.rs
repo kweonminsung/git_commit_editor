@@ -4,7 +4,7 @@ mod constants;
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures::{FutureExt, StreamExt};
 use ratatui::{
-    DefaultTerminal, Frame, layout::{Constraint::{Fill, Length}, Layout}, text::Line, widgets::{Block, Borders, Paragraph}
+    DefaultTerminal, Frame, layout::{Constraint::{Fill, Length}, Layout}, style::{Color, Style}, symbols::scrollbar, text::Line, widgets::{Block, Borders, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState}
 };
 
 use crate::{error::Error, ui::constants::COMMITS};
@@ -20,6 +20,20 @@ impl Default for FocusArea {
     }
 }
 
+#[derive(Debug)]
+struct CommitItem {
+    selected: bool,
+    message: String,
+}
+impl CommitItem {
+    fn new(message: &str) -> Self {
+        Self {
+            selected: false,
+            message: message.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct App {
     /// Is the application running?
@@ -30,7 +44,13 @@ pub struct App {
     /// Currently focused area index.
     focus_area: FocusArea,
     /// Scroll position for the graph area.
+    graph_area_scroll_state: ScrollbarState,
     graph_area_scroll: usize,
+
+    /// List of commit items.
+    commit_items: Vec<CommitItem>,
+    /// Total count of commit items.
+    commit_items_cnt: usize,
 }
 
 impl App {
@@ -40,6 +60,10 @@ impl App {
 
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<(), Error> {
         self.running = true;
+
+        self.commit_items = COMMITS.iter().map(|&c| CommitItem::new(c)).collect();
+        self.commit_items_cnt = self.commit_items.len();
+        self.graph_area_scroll = self.commit_items_cnt.saturating_sub(1);
 
         while self.running {
             terminal.draw(|frame| self.draw(frame))
@@ -59,14 +83,46 @@ impl App {
 
         let [graph_area, control_area, footer_area] = vertical.areas(frame.area());
 
-        // Graph area
-        let paragraph = Paragraph::new(COMMITS.iter().map(|&c| Line::from(c)).collect::<Vec<Line>>())
-            .block(Block::new().borders(Borders::ALL))
-            .scroll((0, 0));
+        let visible_cnt = graph_area.height.saturating_sub(2) as usize;
+        let start = self.graph_area_scroll.min(self.commit_items_cnt.saturating_sub(visible_cnt));
+        let end = (start + visible_cnt).min(self.commit_items_cnt);
+        let visible_commits = &self.commit_items[start..end];
 
-        frame.render_widget(
-        paragraph,
+        let items: Vec<ListItem> = visible_commits
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let index = start + i;
+                let text = format!("{}  {}", if item.selected {"☑"} else {"☐"} , item.message);
+
+                if index == self.graph_area_scroll {
+                    ListItem::new(Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)))
+                } else {
+                    ListItem::new(Line::from(text))
+                }
+            }
+            )
+            .collect();
+
+        // Graph area
+        let list = List::new(items)
+            .block(Block::new().borders(Borders::ALL));
+
+        self.graph_area_scroll_state = self
+            .graph_area_scroll_state
+            .content_length(self.commit_items_cnt)
+            .viewport_content_length(visible_cnt)
+            .position(self.graph_area_scroll);
+
+        frame.render_widget(list, graph_area);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .symbols(scrollbar::VERTICAL)
+                .begin_symbol(None)
+                .track_symbol(None)
+                .end_symbol(None),
             graph_area,
+            &mut self.graph_area_scroll_state,
         );
 
         // Control area
@@ -84,8 +140,8 @@ impl App {
         frame.render_widget(
             Line::from(
                 match self.focus_area {
-                    FocusArea::Graph => "Graph Area",
-                    FocusArea::Control => "Control Area",
+                    FocusArea::Graph => "Graph Area: Tab to switch focus | ↑ ↓ to scroll | Space to select | q to quit",
+                    FocusArea::Control => "Control Area: Tab to switch focus | Enter to save | q to quit",
                 }
             ).centered(),
             footer_area,
@@ -128,11 +184,13 @@ impl App {
             (_, KeyCode::Up) => {
                 if self.focus_area == FocusArea::Graph && self.graph_area_scroll > 0 {
                     self.graph_area_scroll -= 1;
+                    self.graph_area_scroll_state = self.graph_area_scroll_state.position(self.graph_area_scroll);
                 }
             },
             (_, KeyCode::Down) => {
-                if self.focus_area == FocusArea::Graph {
+                if self.focus_area == FocusArea::Graph && self.graph_area_scroll + 1 < self.commit_items_cnt {
                     self.graph_area_scroll += 1;
+                    self.graph_area_scroll_state = self.graph_area_scroll_state.position(self.graph_area_scroll);
                 }
             },
             _ => {}
