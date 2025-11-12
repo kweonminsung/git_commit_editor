@@ -3,15 +3,15 @@ mod ui;
 mod git;
 mod error;
 
-// use crate::ui::App;
-
 #[tokio::main]
-async fn main() {
-    cli::execute().await;
+async fn main(){
+    if let Err(e) = async {
+        cli::execute().await?;
+        ui::initialize().await?;
 
-    // let terminal = ratatui::init();
-    // let result = App::new().run(terminal).await;
-    // ratatui::restore();
-    // result
-
+        Ok::<(), error::Error>(())
+    }.await {
+        eprintln!("Error: {}", e);
+        std::process::exit(1);
+    }
 }

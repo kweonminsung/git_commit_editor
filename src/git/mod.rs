@@ -1,5 +1,4 @@
 use tokio::sync::{Mutex};
-
 use git2::Repository;
 
 use crate::error::Error;

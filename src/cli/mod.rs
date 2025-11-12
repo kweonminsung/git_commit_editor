@@ -19,10 +19,10 @@ struct Args {
 enum Command {
 }
 
-pub async fn execute() {
+pub async fn execute() -> Result<(), Error> {
     let args = Args::parse();
 
-    if let Err(e) = match args.command {
+    match args.command {
         Some(command) => match command {
         }
         None => {
@@ -34,9 +34,6 @@ pub async fn execute() {
                 verify_path(".").await
             }
         }
-    } {
-        eprintln!("Error: {}", e);
-        std::process::exit(1);
     }
 }
 
