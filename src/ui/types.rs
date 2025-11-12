@@ -7,10 +7,20 @@ pub enum Mode {
     EditSingleDate,
     EditMutipleDate,
 }
-
 impl Default for Mode {
     fn default() -> Self {
         Mode::ViewCommits
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum FocusedArea {
+    GraphArea,
+    ControlArea,
+}
+impl Default for FocusedArea {
+    fn default() -> Self {
+        FocusedArea::ControlArea
     }
 }
 

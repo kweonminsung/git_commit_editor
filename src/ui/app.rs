@@ -3,7 +3,7 @@ use futures::{FutureExt, StreamExt};
 use ratatui::DefaultTerminal;
 
 use super::{CommitItem, Mode, render};
-use crate::{error::Error, git};
+use crate::{error::Error, git, ui::types::FocusedArea};
 
 #[derive(Debug, Default)]
 pub struct App {
@@ -14,6 +14,9 @@ pub struct App {
 
     /// Current mode.
     pub mode: Mode,
+    /// Currently focused area(for Edit modes).
+    pub focused_area: FocusedArea,
+
     /// Scroll state for the graph area.
     pub graph_area_scroll_state: ratatui::widgets::ScrollbarState,
     /// Scroll position for the graph area.
@@ -92,7 +95,7 @@ impl App {
 
         if self.show_edit_mode_select_popup {
             match (key.modifiers, key.code) {
-                (_, KeyCode::Up) | (_, KeyCode::Down) => {
+                (_, KeyCode::Up | KeyCode::Down)=> {
                     self.edit_mode_select_popup_cursor =
                         match (selected_commit_cnt, self.edit_mode_select_popup_cursor) {
                             (1, 0) => 1,
@@ -128,30 +131,39 @@ impl App {
                 } else {
                     self.mode = Mode::ViewCommits;
                 }
+                self.focused_area = FocusedArea::ControlArea;
             }
-            (_, KeyCode::Tab) => {}
-            (_, KeyCode::BackTab) => {}
-            (_, KeyCode::Up) => match self.mode {
-                Mode::ViewCommits => {
-                    if self.graph_area_scroll > 0 {
-                        self.graph_area_scroll -= 1;
-                        self.graph_area_scroll_state = self
-                            .graph_area_scroll_state
-                            .position(self.graph_area_scroll);
-                    }
+            (_, KeyCode::Tab | KeyCode::BackTab) => {
+                if self.mode == Mode::ViewCommits {
+                    return;
                 }
-                _ => return,
+
+                self.focused_area = match self.focused_area {
+                    FocusedArea::GraphArea => FocusedArea::ControlArea,
+                    FocusedArea::ControlArea => FocusedArea::GraphArea,
+                };
+            }
+            (_, KeyCode::Up) => {
+                if self.mode != Mode::ViewCommits && self.focused_area != FocusedArea::GraphArea {
+                    return;
+                }
+                if self.graph_area_scroll > 0 {
+                    self.graph_area_scroll -= 1;
+                    self.graph_area_scroll_state = self
+                        .graph_area_scroll_state
+                        .position(self.graph_area_scroll);
+                }
             },
-            (_, KeyCode::Down) => match self.mode {
-                Mode::ViewCommits => {
-                    if self.graph_area_scroll + 1 < self.commit_items_cnt {
-                        self.graph_area_scroll += 1;
-                        self.graph_area_scroll_state = self
-                            .graph_area_scroll_state
-                            .position(self.graph_area_scroll);
-                    }
+            (_, KeyCode::Down) => {
+                if self.mode != Mode::ViewCommits && self.focused_area != FocusedArea::GraphArea {
+                    return;
                 }
-                _ => return,
+                if self.graph_area_scroll + 1 < self.commit_items_cnt {
+                    self.graph_area_scroll += 1;
+                    self.graph_area_scroll_state = self
+                        .graph_area_scroll_state
+                        .position(self.graph_area_scroll);
+                }
             },
             (_, KeyCode::Char(' ')) => match self.mode {
                 Mode::ViewCommits => {
@@ -192,6 +204,7 @@ impl App {
 
     fn clear_edit_mode_select_popup(&mut self) {
         self.show_edit_mode_select_popup = false;
+        self.edit_mode_select_popup_cursor = 0;
     }
 
     fn set_alert_popup(&mut self, message: String) {

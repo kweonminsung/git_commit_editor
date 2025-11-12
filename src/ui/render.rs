@@ -10,6 +10,8 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation},
 };
 
+use crate::ui::types::FocusedArea;
+
 use super::{App, Mode};
 
 pub fn draw(app: &mut App, frame: &mut Frame) {
@@ -33,8 +35,13 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
     let [graph_area, graph_info_area, control_area, footer_area] = vertical.areas(frame.area());
 
     render_graph_area(app, frame, graph_area);
-    render_graph_info_area(frame, graph_info_area, selected_commit_cnt);
-    render_control_area(frame, control_area);
+    if app.mode == Mode::ViewCommits {
+        render_graph_area(app, frame, graph_area);
+        render_graph_info_area(frame, graph_info_area, selected_commit_cnt);
+    } else {
+        render_graph_with_diff(app, frame, graph_area);
+        render_control_area(app, frame, control_area);
+    }
     render_footer_area(app, frame, footer_area);
 
     // Edit mode select popup
@@ -62,13 +69,17 @@ fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
         .map(|(i, item)| {
             let index = start + i;
             let text = format!(
-                "{}  {} | {}",
-                if item.selected { "🗹" } else { "☐" },
+                "{} | {}",
                 item.commit.date.format("%b %d %Y %H:%M:%S"),
                 item.commit.message
             );
 
-            if index == app.graph_area_scroll && app.mode == Mode::ViewCommits {
+            if index == app.graph_area_scroll {
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
+                )
+            }
+            else if item.selected {
                 ListItem::new(
                     Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)),
                 )
@@ -98,6 +109,67 @@ fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
     );
 }
 
+fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
+    let visible_cnt = area.height.saturating_sub(2) as usize;
+    let start = app
+        .graph_area_scroll
+        .min(app.commit_items_cnt.saturating_sub(visible_cnt));
+    let end = (start + visible_cnt).min(app.commit_items_cnt);
+    let visible_commits = &app.commit_items[start..end];
+
+    let items: Vec<ListItem> = visible_commits
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let index = start + i;
+            let text = format!(
+                "{} | {}",
+                item.commit.date.format("%b %d %Y %H:%M:%S"),
+                item.commit.message
+            );
+
+            if app.focused_area == FocusedArea::GraphArea && index == app.graph_area_scroll {
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
+                )
+            }
+            else if item.selected {
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)),
+                )
+            } else {
+                ListItem::new(Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)))
+            }
+        })
+        .collect();
+
+    let list = List::new(items).block(Block::new().borders(Borders::ALL).border_style(Style::default().fg(
+        if app.focused_area == FocusedArea::GraphArea {
+            Color::Yellow
+        } else {
+            Color::White
+        }
+    )));
+
+    app.graph_area_scroll_state = app
+        .graph_area_scroll_state
+        .content_length(app.commit_items_cnt)
+        .viewport_content_length(visible_cnt)
+        .position(app.graph_area_scroll);
+
+    frame.render_widget(list, area);
+    frame.render_stateful_widget(
+        Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .symbols(scrollbar::VERTICAL)
+            .begin_symbol(None)
+            .track_symbol(None)
+            .end_symbol(None),
+        area,
+        &mut app.graph_area_scroll_state,
+    );
+
+}
+
 fn render_graph_info_area(frame: &mut Frame, area: Rect, selected_commit_cnt: usize) {
     frame.render_widget(
         Line::from(if selected_commit_cnt == 0 {
@@ -110,7 +182,7 @@ fn render_graph_info_area(frame: &mut Frame, area: Rect, selected_commit_cnt: us
     );
 }
 
-fn render_control_area(frame: &mut Frame, area: Rect) {
+fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(
         Paragraph::new(vec![
             Line::from("Horizontal Layout Example. Press q to quit").centered(),
@@ -118,7 +190,13 @@ fn render_control_area(frame: &mut Frame, area: Rect) {
             Line::from("E.g. the second line of the Len/Min box is [Length(2), Min(2), Min(0)]"),
             Line::from("Note: constraint labels that don't fit are truncated"),
         ])
-        .block(Block::new().borders(Borders::ALL)),
+        .block(Block::new().borders(Borders::ALL).border_style(Style::default().fg(
+            if app.focused_area == FocusedArea::ControlArea {
+                Color::Yellow
+            } else {
+                Color::White
+            }
+        ))),
         area,
     );
 }
