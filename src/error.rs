@@ -9,6 +9,9 @@ pub enum Error {
     GitNotOpened(String),
 
     #[error("{0}")]
+    GitError(String),
+
+    #[error("{0}")]
     UIInitError(String),
 
     #[error("{0}")]

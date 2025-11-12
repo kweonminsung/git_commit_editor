@@ -1,5 +1,4 @@
 mod handler;
-mod constants;
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures::{FutureExt, StreamExt};
@@ -7,7 +6,8 @@ use ratatui::{
     DefaultTerminal, Frame, layout::{Constraint::{Fill, Length}, Layout}, style::{Color, Style}, symbols::scrollbar, text::Line, widgets::{Block, Borders, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState}
 };
 
-use crate::{error::Error, ui::constants::COMMITS};
+use crate::{error::Error, git::Commit};
+use crate::git;
 
 #[derive(Debug, PartialEq)]
 pub enum FocusArea {
@@ -23,15 +23,7 @@ impl Default for FocusArea {
 #[derive(Debug)]
 struct CommitItem {
     selected: bool,
-    message: String,
-}
-impl CommitItem {
-    fn new(message: &str) -> Self {
-        Self {
-            selected: false,
-            message: message.to_string(),
-        }
-    }
+    commit: Commit,
 }
 
 #[derive(Debug, Default)]
@@ -43,8 +35,9 @@ pub struct App {
 
     /// Currently focused area index.
     focus_area: FocusArea,
-    /// Scroll position for the graph area.
+    /// Scroll state for the graph area.
     graph_area_scroll_state: ScrollbarState,
+    /// Scroll position for the graph area.
     graph_area_scroll: usize,
 
     /// List of commit items.
@@ -61,7 +54,14 @@ impl App {
     pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<(), Error> {
         self.running = true;
 
-        self.commit_items = COMMITS.iter().map(|&c| CommitItem::new(c)).collect();
+        self.commit_items = git::get_commits().await?
+            .iter()
+            .map(|c| CommitItem {
+                selected: false,
+                commit: c.clone(),
+            })
+            .collect();
+
         self.commit_items_cnt = self.commit_items.len();
         self.graph_area_scroll = self.commit_items_cnt.saturating_sub(1);
 
@@ -93,9 +93,9 @@ impl App {
             .enumerate()
             .map(|(i, item)| {
                 let index = start + i;
-                let text = format!("{}  {}", if item.selected {"☑"} else {"☐"} , item.message);
+                let text = format!("{}  {} | {}", if item.selected {"🗹"} else {"☐"}, item.commit.date.format("%b %d %Y %H:%M:%S"), item.commit.message);
 
-                if index == self.graph_area_scroll {
+                if index == self.graph_area_scroll && self.focus_area == FocusArea::Graph {
                     ListItem::new(Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)))
                 } else {
                     ListItem::new(Line::from(text))
@@ -140,7 +140,7 @@ impl App {
         frame.render_widget(
             Line::from(
                 match self.focus_area {
-                    FocusArea::Graph => "Graph Area: Tab to switch focus | ↑ ↓ to scroll | Space to select | q to quit",
+                    FocusArea::Graph => "Graph Area: Tab to switch focus | ↑ ↓ to scroll | Space to select | Enter to edit | q to quit",
                     FocusArea::Control => "Control Area: Tab to switch focus | Enter to save | q to quit",
                 }
             ).centered(),
@@ -191,6 +191,13 @@ impl App {
                 if self.focus_area == FocusArea::Graph && self.graph_area_scroll + 1 < self.commit_items_cnt {
                     self.graph_area_scroll += 1;
                     self.graph_area_scroll_state = self.graph_area_scroll_state.position(self.graph_area_scroll);
+                }
+            },
+            (_, KeyCode::Char(' ')) => {
+                if self.focus_area == FocusArea::Graph {
+                    if let Some(item) = self.commit_items.get_mut(self.graph_area_scroll) {
+                        item.selected = !item.selected;
+                    }
                 }
             },
             _ => {}
