@@ -13,7 +13,7 @@ use crate::git;
 pub enum Mode {
     ViewCommits,
     EditMessage,
-    EditDate,
+    EditSingleDate,
     EditMutipleDate,
 }
 impl Default for Mode {
@@ -83,10 +83,6 @@ impl App {
             self.handle_crossterm_events().await?;
         }
         Ok(())
-    }
-
-    fn count_selected_commits(&self) -> usize {
-        self.commit_items.iter().filter(|item| item.selected).count()
     }
 
     #[clippy::too_many_lines]
@@ -174,10 +170,10 @@ impl App {
         frame.render_widget(
             Line::from(
                 match self.mode {
-                    Mode::ViewCommits => "View Mode: ↑ ↓ to scroll | Space to select | Enter to Edit | q to quit",
-                    Mode::EditMessage => "Edit Message Mode: Enter to save",
-                    Mode::EditDate => "Edit Date Mode: Enter to save",
-                    Mode::EditMutipleDate => "Edit Date(Multiple) Mode: Enter to save",
+                    Mode::ViewCommits => "View Mode: ↑ ↓ to scroll | Space to select | Enter to Edit | Esc to quit",
+                    Mode::EditMessage => "Edit Message Mode: Enter to save | Esc to cancel",
+                    Mode::EditSingleDate => "Edit Single Date Mode: Enter to save | Esc to cancel",
+                    Mode::EditMutipleDate => "Edit Multiple Date Mode: Enter to save | Esc to cancel",
                 }
             ).centered(),
             footer_area,
@@ -187,14 +183,34 @@ impl App {
         if self.show_edit_mode_select_popup {
             frame.render_widget(Clear, frame.area());
 
-            let area = popup_area(frame.area(), 40, 7);
+            let area = popup_area(frame.area(), 35, 7);
             let text = Paragraph::new(vec![
                 Line::from("Edit Commit Message").centered().
                     style(if self.edit_mode_select_popup_cursor == 0 { Style::default().fg(Color::Yellow) } else { Style::default() }),
-                Line::from("Edit Commit Date").centered()
-                    .style(if self.edit_mode_select_popup_cursor == 1 { Style::default().fg(Color::Yellow) } else { Style::default() }),
-                Line::from("Edit Commit Date (Multiple)").centered()
-                    .style(if self.edit_mode_select_popup_cursor == 2 { Style::default().fg(Color::Yellow) } else { Style::default() }),
+                Line::from("Edit Commit Date(Single)").centered()
+                    .style(
+                        if selected_commit_cnt == 1 {
+                            if self.edit_mode_select_popup_cursor == 1 {
+                                Style::default().fg(Color::Yellow)
+                            } else {
+                                Style::default()
+                            }
+                        } else {
+                            Style::default().fg(Color::DarkGray)
+                        }
+                    ),
+                Line::from("Edit Commit Date(Multiple)").centered()
+                    .style(
+                        if selected_commit_cnt > 1 {
+                            if self.edit_mode_select_popup_cursor == 2 {
+                                Style::default().fg(Color::Yellow)
+                            } else {
+                                Style::default()
+                            }
+                        } else {
+                            Style::default().fg(Color::DarkGray)
+                        }
+                    ),
                 Line::from(""),
                 Line::from("(Esc to cancel)").centered(),
             ])
@@ -240,6 +256,8 @@ impl App {
     }
 
     fn on_key_event(&mut self, key: KeyEvent) {
+        let selected_commit_cnt = self.count_selected_commits();
+
         if self.show_alert_popup {
             if key.code == KeyCode::Enter || key.code == KeyCode::Esc {
                 self.clear_alert_popup();
@@ -249,26 +267,25 @@ impl App {
 
         if self.show_edit_mode_select_popup {
             match (key.modifiers, key.code) {
-                (_, KeyCode::Up) => {
-                    if self.edit_mode_select_popup_cursor > 0 {
-                        self.edit_mode_select_popup_cursor -= 1;
-                    }
-                },
-                (_, KeyCode::Down) => {
-                    if self.edit_mode_select_popup_cursor < 2 {
-                        self.edit_mode_select_popup_cursor += 1;
-                    }
+                (_, KeyCode::Up) | (_, KeyCode::Down) => {
+                    self.edit_mode_select_popup_cursor = match (selected_commit_cnt, self.edit_mode_select_popup_cursor) {
+                        (1, 0) => 1,
+                        (1, 1) => 0,
+                        (n, 0) => 2, // n >= 1
+                        (n, 2) => 0,
+                        _ => self.edit_mode_select_popup_cursor,
+                    };
                 },
                 (_, KeyCode::Enter) => {
                     match self.edit_mode_select_popup_cursor {
                         0 => self.mode = Mode::EditMessage,
-                        1 => self.mode = Mode::EditDate,
+                        1 => self.mode = Mode::EditSingleDate,
                         2 => self.mode = Mode::EditMutipleDate,
                         _ => {}
                     }
                     self.clear_edit_mode_select_popup();
                 },
-                (_, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('c')) => {
+                (_, KeyCode::Esc | KeyCode::Char('q')) | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => {
                     self.clear_edit_mode_select_popup();
                 },
                 _ => {}
@@ -296,7 +313,7 @@ impl App {
                             self.graph_area_scroll_state = self.graph_area_scroll_state.position(self.graph_area_scroll);
                         }
                     },
-                    Mode::EditMessage | Mode::EditDate | Mode::EditMutipleDate => return,
+                    _ => return,
                 }
             },
             (_, KeyCode::Down) => {
@@ -307,7 +324,7 @@ impl App {
                             self.graph_area_scroll_state = self.graph_area_scroll_state.position(self.graph_area_scroll);
                         }
                     },
-                    Mode::EditMessage | Mode::EditDate | Mode::EditMutipleDate => return,
+                    _ => return,
                 }
             },
             (_, KeyCode::Char(' ')) => {
@@ -317,25 +334,29 @@ impl App {
                             item.selected = !item.selected;
                         }
                     },
-                    Mode::EditMessage | Mode::EditDate | Mode::EditMutipleDate => return,
+                    _ => return,
                 }
             },
             (_, KeyCode::Enter) => {
                 match self.mode{
                     Mode::ViewCommits => {
-                        if self.count_selected_commits() == 0 {
+                        if selected_commit_cnt == 0 {
                             self.set_alert_popup("Please select at least one commit to edit.".to_string());
                             return;
                         }
                         self.set_edit_mode_select_popup();
                     },
-                    Mode::EditMessage | Mode::EditDate | Mode::EditMutipleDate => {
+                    _ => {
                         self.mode = Mode::ViewCommits;
                     },
                 }
             },
             _ => {}
         }
+    }
+    
+    fn count_selected_commits(&self) -> usize {
+        self.commit_items.iter().filter(|item| item.selected).count()
     }
 
     fn set_edit_mode_select_popup(&mut self) {
