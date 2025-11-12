@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use tokio::sync::{Mutex};
-use git2::Repository;
+use git2::{Repository, Sort};
 
 use crate::error::Error;
 
@@ -32,6 +32,9 @@ pub async fn get_commits() -> Result<Vec<Commit>, Error> {
 
     let mut revwalk = repo.revwalk()
         .map_err(|e| Error::GitError(format!("Failed to create revwalk: {}", e)))?;
+    revwalk.set_sorting(Sort::REVERSE)
+        .map_err(|e| Error::GitError(format!("Failed to set revwalk sorting: {}", e)))?;
+
     revwalk.push_head()
         .map_err(|e| Error::GitError(format!("Failed to push HEAD to revwalk: {}", e)))?;
 
