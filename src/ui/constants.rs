@@ -1,10 +1,4 @@
-use ratatui::{Frame, layout::Rect, text::Line, widgets::{Block, Borders, Paragraph}};
-
-pub fn render(frame: &mut Frame, area: Rect) {
-    let block = Block::new()
-        .borders(Borders::ALL);
-
-    let commits: Vec<&str> = vec![
+pub static COMMITS: [&str; 32] = [
         "commit 1: Initial commit",
         "commit 2: Added README",
         "commit 3: Implemented feature X",
@@ -32,19 +26,9 @@ pub fn render(frame: &mut Frame, area: Rect) {
         "commit 25: Final adjustments",
         "commit 26: Documentation overhaul",
         "commit 27: Code optimization",
-        "commit 28: Bug fixes and improvements",
+        "commit 28: Bug fixes and improvements test for long commit messages test for long commit messages test for long commit messages",
         "commit 29: New feature Z",
         "commit 30: Project wrap-up",
         "commit 31: Last minute changes",
         "commit 32: Final commit",
     ];
-
-    let paragraph = Paragraph::new(commits.iter().map(|&c| Line::from(c)).collect::<Vec<Line>>())
-        .block(block)
-        .scroll((0, 0));
-
-    frame.render_widget(
-        paragraph,
-            area,
-        )
-}
