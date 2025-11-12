@@ -32,6 +32,15 @@ pub struct App {
     /// Cursor position in edit mode select popup.
     pub edit_mode_select_popup_cursor: usize,
 
+    /// Use regex filter in commit message editing.
+    pub use_regex_filter: bool,
+    /// Case sensitive filter in commit message editing.
+    pub case_sensitive_filter: bool,
+    /// Commit message before filter.
+    pub commit_msg_before_input: String,
+    /// Commit message after regex filter.
+    pub commit_msg_after_input: String,
+
     /// Show alert popup.
     pub show_alert_popup: bool,
     /// Alert message.

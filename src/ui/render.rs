@@ -1,7 +1,7 @@
 use ratatui::{
     Frame,
     layout::{
-        Alignment, Constraint::{Fill, Length, Ratio}, Flex, Layout, Rect
+        Alignment, Constraint::{self, Fill, Length, Ratio}, Flex, Layout, Rect
     },
     style::{Color, Style},
     symbols::scrollbar,
@@ -23,10 +23,10 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
         } else {
             Length(0)
         },
-        if app.mode != Mode::ViewCommits {
-            Length(10)
-        } else {
-            Length(0)
+        match app.mode {
+            Mode::EditMessage => Length(7),
+            Mode::EditSingleDate | Mode::EditMutipleDate => Length(10),
+            Mode::ViewCommits => Length(0),
         },
         Length(1),
     ]);
@@ -205,23 +205,85 @@ fn render_graph_info_area(frame: &mut Frame, area: Rect, selected_commit_cnt: us
 }
 
 fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::from("Horizontal Layout Example. Press q to quit").centered(),
-            Line::from("Each line has 2 constraints, plus Min(0) to fill the remaining space."),
-            Line::from("E.g. the second line of the Len/Min box is [Length(2), Min(2), Min(0)]"),
-            Line::from("Note: constraint labels that don't fit are truncated"),
-        ])
-        .block(Block::new().borders(Borders::ALL).border_style(Style::default().fg(
+    let border_block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(
             if app.focused_area == FocusedArea::ControlArea {
                 Color::Yellow
             } else {
                 Color::White
-            }
-        ))),
-        area,
-    );
+            },
+        ));
+
+    let inner_area = border_block.inner(area);
+    frame.render_widget(border_block, area);
+
+    match app.mode {
+        Mode::EditMessage => {
+
+            let vertical = Layout::vertical([
+                Constraint::Length(3),
+                Constraint::Min(3),
+            ]);
+            let [checkboxes_area, input_area] = vertical.areas(inner_area);
+
+            // Render checkboxes area
+            let horizontal = Layout::horizontal([
+                Constraint::Fill(1),
+                Constraint::Length(12),
+                Constraint::Length(5),
+                Constraint::Length(15),
+                Constraint::Length(5),
+                Constraint::Fill(1),
+            ]);
+            let [_, use_regex_label_area, use_regex_checkbox_area, case_sensitive_label_area, case_sensitive_checkbox_area, _] = horizontal.areas(checkboxes_area);
+
+            // Use Regex checkbox
+            let use_regex_label = Paragraph::new(Line::from("Use Regex "))
+                .alignment(Alignment::Right);
+            frame.render_widget(use_regex_label, use_regex_label_area);
+
+            let use_regex_checkbox_text = if app.use_regex_filter { "[x]" } else { "[ ]" };
+            let use_regex_checkbox = Paragraph::new(Line::from(use_regex_checkbox_text))
+                .alignment(Alignment::Left);
+            frame.render_widget(use_regex_checkbox, use_regex_checkbox_area);
+
+            // Case Sensitive checkbox
+            let case_sensitive_label = Paragraph::new(Line::from("Case Sensitive "))
+                .alignment(Alignment::Right);
+            frame.render_widget(case_sensitive_label, case_sensitive_label_area);
+
+            let case_sensitive_checkbox_text = if app.case_sensitive_filter { "[x]" } else { "[ ]" };
+            let case_sensitive_checkbox = Paragraph::new(Line::from(case_sensitive_checkbox_text))
+                .alignment(Alignment::Left);
+            frame.render_widget(case_sensitive_checkbox, case_sensitive_checkbox_area);
+
+            // Render commit message input area
+            let horizontal = Layout::horizontal([Ratio(1, 2); 2]);
+            let [before_input_area, after_input_area] = horizontal.areas(input_area);
+
+            let before_input = Paragraph::new(app.commit_msg_before_input.as_str())
+                .block(
+                    Block::new()
+                        .borders(Borders::ALL)
+                        .title(" Filter by ")
+                        .title_alignment(Alignment::Center),
+                );
+            frame.render_widget(before_input, before_input_area);
+
+            let after_input = Paragraph::new(app.commit_msg_after_input.as_str())
+                .block(
+                    Block::new()
+                        .borders(Borders::ALL)
+                        .title(" Replaced By ")
+                        .title_alignment(Alignment::Center),
+                );
+            frame.render_widget(after_input, after_input_area);
+        }
+        _ => { }
+    }
 }
+
 
 fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(
