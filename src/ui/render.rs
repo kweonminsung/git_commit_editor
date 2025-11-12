@@ -165,15 +165,55 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
             ),
     );
 
-    // TODO: Add item changing logic
-    let changed_items = items;
+    // Apply filter to create changed items
+    let changed_items: Vec<ListItem> = visible_commits
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let index = start + i;
+            
+            // Apply message filter
+            let filtered_message = if item.selected {
+                app.apply_message_filter(&item.commit.message)
+            } else {
+                item.commit.message.clone()
+            };
+            
+            let text = format!(
+                "{} | {}",
+                item.commit.date.format("%b %d %Y %H:%M:%S"),
+                filtered_message
+            );
+
+            // Check if message changed
+            let message_changed = item.selected && filtered_message != item.commit.message;
+
+            if app.focused_area == FocusedArea::GraphArea && index == app.graph_area_scroll {
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
+                )
+            } else if message_changed {
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Green).fg(Color::Black)),
+                )
+            } else if item.selected {
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)),
+                )
+            } else {
+                ListItem::new(
+                    Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)),
+                )
+            }
+        })
+        .collect();
 
     let list_result = List::new(changed_items).block(
         Block::new()
             .borders(Borders::ALL)
             .title(" After ")
             .title_alignment(Alignment::Center)
-            .border_style(Style::default().fg(Color::Red).bg(Color::Reset)),
+            .border_style(Style::default().fg(Color::Green).bg(Color::Reset)),
     );
 
     let horizontal = Layout::horizontal([Ratio(1, 2); 2]);

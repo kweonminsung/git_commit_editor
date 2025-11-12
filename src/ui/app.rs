@@ -381,6 +381,60 @@ impl App {
             .count()
     }
 
+    pub fn apply_message_filter(&self, message: &str) -> String {
+        if self.commit_msg_before_input.is_empty() {
+            return message.to_string();
+        }
+
+        if self.use_regex_filter {
+            // Use regex
+            match regex::Regex::new(&self.commit_msg_before_input) {
+                Ok(re) => {
+                    if self.case_sensitive_filter {
+                        re.replace_all(message, self.commit_msg_after_input.as_str()).to_string()
+                    } else {
+                        // Case insensitive regex
+                        match regex::RegexBuilder::new(&self.commit_msg_before_input)
+                            .case_insensitive(true)
+                            .build() 
+                        {
+                            Ok(re_ci) => re_ci.replace_all(message, self.commit_msg_after_input.as_str()).to_string(),
+                            Err(_) => message.to_string(),
+                        }
+                    }
+                }
+                Err(_) => message.to_string(),
+            }
+        } else {
+            // Plain text replacement
+            if self.case_sensitive_filter {
+                message.replace(&self.commit_msg_before_input, &self.commit_msg_after_input)
+            } else {
+                // Case insensitive plain text replacement
+                let lower_message = message.to_lowercase();
+                let lower_pattern = self.commit_msg_before_input.to_lowercase();
+                
+                if let Some(_pos) = lower_message.find(&lower_pattern) {
+                    let mut result = String::new();
+                    let mut last_end = 0;
+                    let mut search_from = 0;
+                    
+                    while let Some(match_pos) = message[search_from..].to_lowercase().find(&lower_pattern) {
+                        let actual_pos = search_from + match_pos;
+                        result.push_str(&message[last_end..actual_pos]);
+                        result.push_str(&self.commit_msg_after_input);
+                        last_end = actual_pos + self.commit_msg_before_input.len();
+                        search_from = last_end;
+                    }
+                    result.push_str(&message[last_end..]);
+                    result
+                } else {
+                    message.to_string()
+                }
+            }
+        }
+    }
+
     fn set_edit_mode_select_popup(&mut self) {
         self.show_edit_mode_select_popup = true;
     }
