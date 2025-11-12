@@ -16,15 +16,13 @@ struct Args {
 }
 
 #[derive(Subcommand, Debug)]
-enum Command {
-}
+enum Command {}
 
 pub async fn execute() -> Result<(), Error> {
     let args = Args::parse();
 
     match args.command {
-        Some(command) => match command {
-        }
+        Some(command) => match command {},
         None => {
             if let Some(path) = args.path {
                 println!("Opening repository at path: {}", path);
@@ -43,11 +41,17 @@ async fn verify_path(path: &str) -> Result<(), Error> {
             if exists {
                 Ok(())
             } else {
-                Err(Error::PathNotExists(format!("The specified path does not exist: {}", path)))
+                Err(Error::PathNotExists(format!(
+                    "The specified path does not exist: {}",
+                    path
+                )))
             }
         }
-        Err(e) => Err(Error::PathNotExists(format!("Failed to verify path {}: {}", path, e))),
+        Err(e) => Err(Error::PathNotExists(format!(
+            "Failed to verify path {}: {}",
+            path, e
+        ))),
     }?;
 
-    git::open_repository(path).await   
+    git::open_repository(path).await
 }

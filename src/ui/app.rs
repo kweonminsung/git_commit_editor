@@ -1,0 +1,210 @@
+use crossterm::event::{EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use futures::{FutureExt, StreamExt};
+use ratatui::DefaultTerminal;
+
+use super::{CommitItem, Mode, render};
+use crate::{error::Error, git};
+
+#[derive(Debug, Default)]
+pub struct App {
+    /// Is the application running?
+    pub running: bool,
+    /// Event stream.
+    pub event_stream: EventStream,
+
+    /// Current mode.
+    pub mode: Mode,
+    /// Scroll state for the graph area.
+    pub graph_area_scroll_state: ratatui::widgets::ScrollbarState,
+    /// Scroll position for the graph area.
+    pub graph_area_scroll: usize,
+
+    /// List of commit items.
+    pub commit_items: Vec<CommitItem>,
+    /// Total count of commit items.
+    pub commit_items_cnt: usize,
+
+    /// Show edit mode select popup.
+    pub show_edit_mode_select_popup: bool,
+    /// Cursor position in edit mode select popup.
+    pub edit_mode_select_popup_cursor: usize,
+
+    /// Show alert popup.
+    pub show_alert_popup: bool,
+    /// Alert message.
+    pub alert_popup_message: String,
+}
+
+impl App {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<(), Error> {
+        self.running = true;
+
+        self.commit_items = git::get_commits()
+            .await?
+            .iter()
+            .map(|c| CommitItem {
+                selected: false,
+                commit: c.clone(),
+            })
+            .collect();
+
+        self.commit_items_cnt = self.commit_items.len();
+        self.graph_area_scroll = self.commit_items_cnt.saturating_sub(1);
+
+        while self.running {
+            terminal
+                .draw(|frame| render::draw(&mut self, frame))
+                .map_err(|e| Error::UIDrawError(format!("Failed to draw UI: {}", e)))?;
+            self.handle_crossterm_events().await?;
+        }
+        Ok(())
+    }
+
+    async fn handle_crossterm_events(&mut self) -> Result<(), Error> {
+        let event = self.event_stream.next().fuse().await;
+        match event {
+            Some(Ok(evt)) => match evt {
+                crossterm::event::Event::Key(key) if key.kind == KeyEventKind::Press => {
+                    self.on_key_event(key)
+                }
+                crossterm::event::Event::Mouse(_) => {}
+                crossterm::event::Event::Resize(_, _) => {}
+                _ => {}
+            },
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn on_key_event(&mut self, key: KeyEvent) {
+        let selected_commit_cnt = self.count_selected_commits();
+
+        if self.show_alert_popup {
+            if key.code == KeyCode::Enter || key.code == KeyCode::Esc {
+                self.clear_alert_popup();
+            }
+            return;
+        }
+
+        if self.show_edit_mode_select_popup {
+            match (key.modifiers, key.code) {
+                (_, KeyCode::Up) | (_, KeyCode::Down) => {
+                    self.edit_mode_select_popup_cursor =
+                        match (selected_commit_cnt, self.edit_mode_select_popup_cursor) {
+                            (1, 0) => 1,
+                            (1, 1) => 0,
+                            (_, 0) => 2, // n >= 1
+                            (_, 2) => 0,
+                            _ => self.edit_mode_select_popup_cursor,
+                        };
+                }
+                (_, KeyCode::Enter) => {
+                    match self.edit_mode_select_popup_cursor {
+                        0 => self.mode = Mode::EditMessage,
+                        1 => self.mode = Mode::EditSingleDate,
+                        2 => self.mode = Mode::EditMutipleDate,
+                        _ => {}
+                    }
+                    self.clear_edit_mode_select_popup();
+                }
+                (_, KeyCode::Esc | KeyCode::Char('q'))
+                | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => {
+                    self.clear_edit_mode_select_popup();
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        match (key.modifiers, key.code) {
+            (_, KeyCode::Esc | KeyCode::Char('q'))
+            | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => {
+                if self.mode == Mode::ViewCommits {
+                    self.quit();
+                } else {
+                    self.mode = Mode::ViewCommits;
+                }
+            }
+            (_, KeyCode::Tab) => {}
+            (_, KeyCode::BackTab) => {}
+            (_, KeyCode::Up) => match self.mode {
+                Mode::ViewCommits => {
+                    if self.graph_area_scroll > 0 {
+                        self.graph_area_scroll -= 1;
+                        self.graph_area_scroll_state = self
+                            .graph_area_scroll_state
+                            .position(self.graph_area_scroll);
+                    }
+                }
+                _ => return,
+            },
+            (_, KeyCode::Down) => match self.mode {
+                Mode::ViewCommits => {
+                    if self.graph_area_scroll + 1 < self.commit_items_cnt {
+                        self.graph_area_scroll += 1;
+                        self.graph_area_scroll_state = self
+                            .graph_area_scroll_state
+                            .position(self.graph_area_scroll);
+                    }
+                }
+                _ => return,
+            },
+            (_, KeyCode::Char(' ')) => match self.mode {
+                Mode::ViewCommits => {
+                    if let Some(item) = self.commit_items.get_mut(self.graph_area_scroll) {
+                        item.selected = !item.selected;
+                    }
+                }
+                _ => return,
+            },
+            (_, KeyCode::Enter) => match self.mode {
+                Mode::ViewCommits => {
+                    if selected_commit_cnt == 0 {
+                        self.set_alert_popup(
+                            "Please select at least one commit to edit.".to_string(),
+                        );
+                        return;
+                    }
+                    self.set_edit_mode_select_popup();
+                }
+                _ => {
+                    self.mode = Mode::ViewCommits;
+                }
+            },
+            _ => {}
+        }
+    }
+
+    pub fn count_selected_commits(&self) -> usize {
+        self.commit_items
+            .iter()
+            .filter(|item| item.selected)
+            .count()
+    }
+
+    fn set_edit_mode_select_popup(&mut self) {
+        self.show_edit_mode_select_popup = true;
+    }
+
+    fn clear_edit_mode_select_popup(&mut self) {
+        self.show_edit_mode_select_popup = false;
+    }
+
+    fn set_alert_popup(&mut self, message: String) {
+        self.alert_popup_message = message;
+        self.show_alert_popup = true;
+    }
+
+    fn clear_alert_popup(&mut self) {
+        self.show_alert_popup = false;
+        self.alert_popup_message.clear();
+    }
+
+    fn quit(&mut self) {
+        self.running = false;
+    }
+}
