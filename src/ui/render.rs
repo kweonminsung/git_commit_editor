@@ -1,7 +1,9 @@
 use ratatui::{
     Frame,
     layout::{
-        Alignment, Constraint::{self, Fill, Length, Ratio}, Flex, Layout, Rect
+        Alignment,
+        Constraint::{self, Fill, Length, Ratio},
+        Flex, Layout, Rect,
     },
     style::{Color, Style},
     symbols::scrollbar,
@@ -59,6 +61,11 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
     // Alert popup
     if app.show_alert_popup {
         render_alert_popup(app, frame);
+    }
+
+    // Confirm popup
+    if app.show_confirm_popup {
+        render_confirm_popup(app, frame);
     }
 }
 
@@ -179,14 +186,14 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
         .enumerate()
         .map(|(i, item)| {
             let index = start + i;
-            
+
             // Apply message filter
             let filtered_message = if item.selected {
                 app.apply_message_filter(&item.commit.message)
             } else {
                 item.commit.message.clone()
             };
-            
+
             let text = format!(
                 "{} | {}",
                 item.commit.date.format("%b %d %Y %H:%M:%S"),
@@ -456,7 +463,7 @@ fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_c
                 Style::default().fg(Color::DarkGray)
             }),
         Line::from(""),
-        Line::from("(Esc to cancel)").centered(),
+        Line::from("Esc: cancel").centered(),
     ])
     .centered()
     .block(
@@ -471,7 +478,7 @@ fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_c
 fn render_alert_popup(app: &App, frame: &mut Frame) {
     frame.render_widget(Clear, frame.area());
 
-    let area = popup_area(frame.area(), 50, 5);
+    let area = popup_area(frame.area(), 100, 5);
     let text = Paragraph::new(vec![
         Line::from(app.alert_popup_message.clone()).centered(),
         Line::from(""),
@@ -482,6 +489,27 @@ fn render_alert_popup(app: &App, frame: &mut Frame) {
         Block::new()
             .borders(Borders::ALL)
             .title(Line::from(" Alert ").centered()),
+    );
+
+    frame.render_widget(text, area);
+}
+
+fn render_confirm_popup(app: &App, frame: &mut Frame) {
+    frame.render_widget(Clear, frame.area());
+
+    let area = popup_area(frame.area(), 50, 6);
+    let text = Paragraph::new(vec![
+        Line::from(app.confirm_popup_message.clone()).centered(),
+        Line::from(""),
+        Line::from("Enter: Confirm").centered(),
+        Line::from("Esc: Cancel").centered(),
+    ])
+    .centered()
+    .block(
+        Block::new()
+            .borders(Borders::ALL)
+            .title(Line::from(" Confirm ").centered())
+            .border_style(Style::default().fg(Color::Yellow)),
     );
 
     frame.render_widget(text, area);

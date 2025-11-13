@@ -1,4 +1,4 @@
-use crate::git::Commit;
+use crate::git::CommitDetail;
 
 #[derive(Debug, PartialEq)]
 pub enum Mode {
@@ -40,5 +40,5 @@ impl Default for FocusedEditMessageArea {
 #[derive(Debug)]
 pub struct CommitItem {
     pub selected: bool,
-    pub commit: Commit,
+    pub commit: CommitDetail,
 }

@@ -53,6 +53,11 @@ pub struct App {
     pub show_alert_popup: bool,
     /// Alert message.
     pub alert_popup_message: String,
+
+    /// Show confirm popup.
+    pub show_confirm_popup: bool,
+    /// Confirm popup message.
+    pub confirm_popup_message: String,
 }
 
 impl App {
@@ -73,9 +78,7 @@ impl App {
         s.chars().count()
     }
 
-    pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<(), Error> {
-        self.running = true;
-
+    async fn load_commits(&mut self) -> Result<(), Error> {
         self.commit_items = git::get_commits()
             .await?
             .iter()
@@ -87,6 +90,13 @@ impl App {
 
         self.commit_items_cnt = self.commit_items.len();
         self.graph_area_scroll = self.commit_items_cnt.saturating_sub(1);
+        Ok(())
+    }
+
+    pub async fn run(mut self, mut terminal: DefaultTerminal) -> Result<(), Error> {
+        self.running = true;
+
+        self.load_commits().await?;
 
         while self.running {
             terminal
@@ -102,7 +112,7 @@ impl App {
         match event {
             Some(Ok(evt)) => match evt {
                 crossterm::event::Event::Key(key) if key.kind == KeyEventKind::Press => {
-                    self.on_key_event(key)
+                    self.on_key_event(key).await;
                 }
                 crossterm::event::Event::Mouse(_) => {}
                 crossterm::event::Event::Resize(_, _) => {}
@@ -113,12 +123,36 @@ impl App {
         Ok(())
     }
 
-    fn on_key_event(&mut self, key: KeyEvent) {
+    async fn on_key_event(&mut self, key: KeyEvent) {
         let selected_commit_cnt = self.count_selected_commits();
 
         if self.show_alert_popup {
             if key.code == KeyCode::Enter || key.code == KeyCode::Esc {
                 self.clear_alert_popup();
+            }
+            return;
+        }
+
+        if self.show_confirm_popup {
+            match (key.modifiers, key.code) {
+                (_, KeyCode::Enter) => {
+                    self.clear_confirm_popup();
+                    // Execute the confirmed action
+                    if self.mode == Mode::EditMessage {
+                        if let Err(e) = self.apply_message_changes().await {
+                            self.set_alert_popup(format!("Failed to apply changes: {}", e));
+                        } else {
+                            self.mode = Mode::ViewCommits;
+                            self.focused_area = FocusedArea::ControlArea;
+                            self.focused_edit_message_area = FocusedEditMessageArea::default();
+                        }
+                    }
+                }
+                (_, KeyCode::Esc)
+                | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => {
+                    self.clear_confirm_popup();
+                }
+                _ => {}
             }
             return;
         }
@@ -280,10 +314,12 @@ impl App {
                 if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
-                            self.before_input_cursor = Self::char_count(&self.commit_msg_before_input);
+                            self.before_input_cursor =
+                                Self::char_count(&self.commit_msg_before_input);
                         }
                         FocusedEditMessageArea::AfterInput => {
-                            self.after_input_cursor = Self::char_count(&self.commit_msg_after_input);
+                            self.after_input_cursor =
+                                Self::char_count(&self.commit_msg_after_input);
                         }
                         _ => {}
                     }
@@ -300,12 +336,18 @@ impl App {
                             self.case_sensitive_filter = !self.case_sensitive_filter;
                         }
                         FocusedEditMessageArea::BeforeInput => {
-                            let byte_idx = Self::char_to_byte_index(&self.commit_msg_before_input, self.before_input_cursor);
+                            let byte_idx = Self::char_to_byte_index(
+                                &self.commit_msg_before_input,
+                                self.before_input_cursor,
+                            );
                             self.commit_msg_before_input.insert(byte_idx, ' ');
                             self.before_input_cursor += 1;
                         }
                         FocusedEditMessageArea::AfterInput => {
-                            let byte_idx = Self::char_to_byte_index(&self.commit_msg_after_input, self.after_input_cursor);
+                            let byte_idx = Self::char_to_byte_index(
+                                &self.commit_msg_after_input,
+                                self.after_input_cursor,
+                            );
                             self.commit_msg_after_input.insert(byte_idx, ' ');
                             self.after_input_cursor += 1;
                         }
@@ -320,12 +362,18 @@ impl App {
                 if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
-                            let byte_idx = Self::char_to_byte_index(&self.commit_msg_before_input, self.before_input_cursor);
+                            let byte_idx = Self::char_to_byte_index(
+                                &self.commit_msg_before_input,
+                                self.before_input_cursor,
+                            );
                             self.commit_msg_before_input.insert(byte_idx, c);
                             self.before_input_cursor += 1;
                         }
                         FocusedEditMessageArea::AfterInput => {
-                            let byte_idx = Self::char_to_byte_index(&self.commit_msg_after_input, self.after_input_cursor);
+                            let byte_idx = Self::char_to_byte_index(
+                                &self.commit_msg_after_input,
+                                self.after_input_cursor,
+                            );
                             self.commit_msg_after_input.insert(byte_idx, c);
                             self.after_input_cursor += 1;
                         }
@@ -339,14 +387,20 @@ impl App {
                         FocusedEditMessageArea::BeforeInput => {
                             if self.before_input_cursor > 0 {
                                 self.before_input_cursor -= 1;
-                                let byte_idx = Self::char_to_byte_index(&self.commit_msg_before_input, self.before_input_cursor);
+                                let byte_idx = Self::char_to_byte_index(
+                                    &self.commit_msg_before_input,
+                                    self.before_input_cursor,
+                                );
                                 self.commit_msg_before_input.remove(byte_idx);
                             }
                         }
                         FocusedEditMessageArea::AfterInput => {
                             if self.after_input_cursor > 0 {
                                 self.after_input_cursor -= 1;
-                                let byte_idx = Self::char_to_byte_index(&self.commit_msg_after_input, self.after_input_cursor);
+                                let byte_idx = Self::char_to_byte_index(
+                                    &self.commit_msg_after_input,
+                                    self.after_input_cursor,
+                                );
                                 self.commit_msg_after_input.remove(byte_idx);
                             }
                         }
@@ -360,14 +414,20 @@ impl App {
                         FocusedEditMessageArea::BeforeInput => {
                             let char_len = Self::char_count(&self.commit_msg_before_input);
                             if self.before_input_cursor < char_len {
-                                let byte_idx = Self::char_to_byte_index(&self.commit_msg_before_input, self.before_input_cursor);
+                                let byte_idx = Self::char_to_byte_index(
+                                    &self.commit_msg_before_input,
+                                    self.before_input_cursor,
+                                );
                                 self.commit_msg_before_input.remove(byte_idx);
                             }
                         }
                         FocusedEditMessageArea::AfterInput => {
                             let char_len = Self::char_count(&self.commit_msg_after_input);
                             if self.after_input_cursor < char_len {
-                                let byte_idx = Self::char_to_byte_index(&self.commit_msg_after_input, self.after_input_cursor);
+                                let byte_idx = Self::char_to_byte_index(
+                                    &self.commit_msg_after_input,
+                                    self.after_input_cursor,
+                                );
                                 self.commit_msg_after_input.remove(byte_idx);
                             }
                         }
@@ -384,6 +444,18 @@ impl App {
                         return;
                     }
                     self.set_edit_mode_select_popup();
+                }
+                Mode::EditMessage => {
+                    // Show confirm popup
+                    let change_count = self.count_commits_with_changes();
+                    if change_count == 0 {
+                        self.set_alert_popup("No changes to apply.".to_string());
+                    } else {
+                        self.set_confirm_popup(format!(
+                            "Apply changes to {} commit(s)?",
+                            change_count
+                        ));
+                    }
                 }
                 _ => {
                     self.mode = Mode::ViewCommits;
@@ -410,14 +482,17 @@ impl App {
             match regex::Regex::new(&self.commit_msg_before_input) {
                 Ok(re) => {
                     if self.case_sensitive_filter {
-                        re.replace_all(message, self.commit_msg_after_input.as_str()).to_string()
+                        re.replace_all(message, self.commit_msg_after_input.as_str())
+                            .to_string()
                     } else {
                         // Case insensitive regex
                         match regex::RegexBuilder::new(&self.commit_msg_before_input)
                             .case_insensitive(true)
-                            .build() 
+                            .build()
                         {
-                            Ok(re_ci) => re_ci.replace_all(message, self.commit_msg_after_input.as_str()).to_string(),
+                            Ok(re_ci) => re_ci
+                                .replace_all(message, self.commit_msg_after_input.as_str())
+                                .to_string(),
                             Err(_) => message.to_string(),
                         }
                     }
@@ -432,13 +507,15 @@ impl App {
                 // Case insensitive plain text replacement
                 let lower_message = message.to_lowercase();
                 let lower_pattern = self.commit_msg_before_input.to_lowercase();
-                
+
                 if let Some(_pos) = lower_message.find(&lower_pattern) {
                     let mut result = String::new();
                     let mut last_end = 0;
                     let mut search_from = 0;
-                    
-                    while let Some(match_pos) = message[search_from..].to_lowercase().find(&lower_pattern) {
+
+                    while let Some(match_pos) =
+                        message[search_from..].to_lowercase().find(&lower_pattern)
+                    {
                         let actual_pos = search_from + match_pos;
                         result.push_str(&message[last_end..actual_pos]);
                         result.push_str(&self.commit_msg_after_input);
@@ -475,5 +552,46 @@ impl App {
 
     fn quit(&mut self) {
         self.running = false;
+    }
+
+    fn set_confirm_popup(&mut self, message: String) {
+        self.confirm_popup_message = message;
+        self.show_confirm_popup = true;
+    }
+
+    fn clear_confirm_popup(&mut self) {
+        self.show_confirm_popup = false;
+        self.confirm_popup_message.clear();
+    }
+
+    fn count_commits_with_changes(&self) -> usize {
+        self.commit_items
+            .iter()
+            .filter(|item| {
+                item.selected
+                    && self.apply_message_filter(&item.commit.message) != item.commit.message
+            })
+            .count()
+    }
+
+    async fn apply_message_changes(&mut self) -> Result<(), Error> {
+        // Collect all edits to apply in batch
+        let mut edits = Vec::new();
+
+        for item in &self.commit_items {
+            if item.selected {
+                let new_message = self.apply_message_filter(&item.commit.message);
+                if new_message != item.commit.message {
+                    edits.push((item.commit.id.clone(), Some(new_message), None));
+                }
+            }
+        }
+
+        if !edits.is_empty() {
+            git::edit_commits_batch(edits).await?;
+            self.load_commits().await?;
+        }
+
+        Ok(())
     }
 }
