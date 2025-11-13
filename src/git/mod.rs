@@ -6,6 +6,7 @@ use crate::error::Error;
 
 #[derive(Debug, Clone)]
 pub struct Commit {
+    pub id: String,
     pub date: DateTime<Utc>,
     pub message: String,
 }
@@ -55,6 +56,7 @@ pub async fn get_commits() -> Result<Vec<Commit>, Error> {
         let seconds = commit.time().seconds();
 
         commits.push(Commit {
+            id: oid.to_string(),
             date: DateTime::<Utc>::from_timestamp(seconds, 0)
                 .ok_or_else(|| Error::GitError(format!("Invalid timestamp for commit {}", oid)))?,
             message: commit.message().unwrap_or("<no message>").to_string(),
@@ -63,7 +65,6 @@ pub async fn get_commits() -> Result<Vec<Commit>, Error> {
     Ok(commits)
 }
 
-// pub async fn get_repository() -> Result<Repository, Error> {
-//     let repo_lock = REPOSITORY.lock().await;
-
+// pub fn edit_commit_message(commit: &Commit, message: &str) -> Result<(), Error> {
+    
 // }

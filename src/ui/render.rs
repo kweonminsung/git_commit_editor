@@ -76,7 +76,8 @@ fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
         .map(|(i, item)| {
             let index = start + i;
             let text = format!(
-                "{} | {}",
+                "({}) {} | {}",
+                item.commit.id.chars().take(8).collect::<String>(),
                 item.commit.date.format("%b %d %Y %H:%M:%S"),
                 item.commit.message
             );
@@ -136,7 +137,8 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
         .map(|(i, item)| {
             let index = start + i;
             let text = format!(
-                "{} | {}",
+                "({}) {} | {}",
+                item.commit.id.chars().take(8).collect::<String>(),
                 item.commit.date.format("%b %d %Y %H:%M:%S"),
                 item.commit.message
             );
