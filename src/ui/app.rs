@@ -4,9 +4,7 @@ use ratatui::DefaultTerminal;
 
 use super::{CommitItem, Mode, render};
 use crate::{
-    error::Error,
-    git,
-    ui::types::{FocusedArea, FocusedEditMessageArea},
+    CANCEL_KEY_CODES, OK_KEY_CODES, error::Error, git, ui::types::{FocusedArea, FocusedEditMessageArea}
 };
 
 #[derive(Debug, Default)]
@@ -58,6 +56,9 @@ pub struct App {
     pub show_confirm_popup: bool,
     /// Confirm popup message.
     pub confirm_popup_message: String,
+
+    /// Show help popup.
+    pub show_help_popup: bool,
 }
 
 impl App {
@@ -124,20 +125,21 @@ impl App {
     }
 
     async fn on_key_event(&mut self, key: KeyEvent) {
-        let selected_commit_cnt = self.count_selected_commits();
+        if self.show_help_popup {
+            self.clear_help_popup(); // Close on any key
+            return;
+        }
 
         if self.show_alert_popup {
-            if key.code == KeyCode::Enter || key.code == KeyCode::Esc {
-                self.clear_alert_popup();
-            }
+            self.clear_alert_popup(); // Close on any key
             return;
         }
 
         if self.show_confirm_popup {
             match (key.modifiers, key.code) {
-                (_, KeyCode::Enter) => {
+                OK_KEY_CODES!() => {
                     self.clear_confirm_popup();
-                    // Execute the confirmed action
+
                     if self.mode == Mode::EditMessage {
                         if let Err(e) = self.apply_message_changes().await {
                             self.set_alert_popup(format!("Failed to apply changes: {}", e));
@@ -148,8 +150,7 @@ impl App {
                         }
                     }
                 }
-                (_, KeyCode::Esc)
-                | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => {
+                CANCEL_KEY_CODES!() => {
                     self.clear_confirm_popup();
                 }
                 _ => {}
@@ -158,6 +159,8 @@ impl App {
         }
 
         if self.show_edit_mode_select_popup {
+            let selected_commit_cnt = self.count_selected_commits();
+
             match (key.modifiers, key.code) {
                 (_, KeyCode::Up | KeyCode::Down) => {
                     self.edit_mode_select_popup_cursor =
@@ -169,7 +172,7 @@ impl App {
                             _ => self.edit_mode_select_popup_cursor,
                         };
                 }
-                (_, KeyCode::Enter) => {
+                OK_KEY_CODES!() => {
                     match self.edit_mode_select_popup_cursor {
                         0 => self.mode = Mode::EditMessage,
                         1 => self.mode = Mode::EditSingleDate,
@@ -178,8 +181,7 @@ impl App {
                     }
                     self.clear_edit_mode_select_popup();
                 }
-                (_, KeyCode::Esc | KeyCode::Char('q'))
-                | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => {
+                CANCEL_KEY_CODES!() => {
                     self.clear_edit_mode_select_popup();
                 }
                 _ => {}
@@ -188,15 +190,17 @@ impl App {
         }
 
         match (key.modifiers, key.code) {
-            (_, KeyCode::Esc | KeyCode::Char('q'))
-            | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C')) => {
+            (_, KeyCode::Char('h') | KeyCode::Char('H')) => {
+                self.set_help_popup();
+            }
+            CANCEL_KEY_CODES!() => {
                 if self.mode == Mode::ViewCommits {
                     self.quit();
                 } else {
                     self.mode = Mode::ViewCommits;
+                    self.focused_area = FocusedArea::ControlArea;
+                    self.focused_edit_message_area = FocusedEditMessageArea::default();
                 }
-                self.focused_area = FocusedArea::ControlArea;
-                self.focused_edit_message_area = FocusedEditMessageArea::default();
             }
             (_, KeyCode::Tab | KeyCode::BackTab) => {
                 if self.mode == Mode::ViewCommits {
@@ -224,11 +228,8 @@ impl App {
                         }
                         FocusedEditMessageArea::AfterInput => FocusedEditMessageArea::BeforeInput,
                     };
-                } else if self.mode != Mode::ViewCommits
-                    && self.focused_area != FocusedArea::GraphArea
-                {
-                    return;
-                } else if self.graph_area_scroll > 0 {
+                } else if (self.mode == Mode::ViewCommits || self.focused_area == FocusedArea::GraphArea)
+                    && self.graph_area_scroll > 0 {
                     self.graph_area_scroll -= 1;
                     self.graph_area_scroll_state = self
                         .graph_area_scroll_state
@@ -250,11 +251,8 @@ impl App {
                             FocusedEditMessageArea::UseRegexCheckbox
                         }
                     };
-                } else if self.mode != Mode::ViewCommits
-                    && self.focused_area != FocusedArea::GraphArea
-                {
-                    return;
-                } else if self.graph_area_scroll + 1 < self.commit_items_cnt {
+                } else if (self.mode == Mode::ViewCommits || self.focused_area == FocusedArea::GraphArea)
+                    && self.graph_area_scroll + 1 < self.commit_items_cnt {
                     self.graph_area_scroll += 1;
                     self.graph_area_scroll_state = self
                         .graph_area_scroll_state
@@ -435,32 +433,34 @@ impl App {
                     }
                 }
             }
-            (_, KeyCode::Enter) => match self.mode {
-                Mode::ViewCommits => {
-                    if selected_commit_cnt == 0 {
-                        self.set_alert_popup(
-                            "Please select at least one commit to edit.".to_string(),
-                        );
-                        return;
+            (_, KeyCode::Enter) => {
+                match self.mode {
+                    Mode::ViewCommits => {
+                        if self.count_selected_commits() == 0 {
+                            self.set_alert_popup(
+                                "Please select at least one commit to edit.".to_string(),
+                            );
+                            return;
+                        }
+                        self.set_edit_mode_select_popup();
                     }
-                    self.set_edit_mode_select_popup();
-                }
-                Mode::EditMessage => {
-                    // Show confirm popup
-                    let change_count = self.count_commits_with_changes();
-                    if change_count == 0 {
-                        self.set_alert_popup("No changes to apply.".to_string());
-                    } else {
-                        self.set_confirm_popup(format!(
-                            "Apply changes to {} commit(s)?",
-                            change_count
-                        ));
+                    Mode::EditMessage => {
+                        // Show confirm popup
+                        let change_count = self.count_commits_with_changes();
+                        if change_count == 0 {
+                            self.set_alert_popup("No changes to apply.".to_string());
+                        } else {
+                            self.set_confirm_popup(format!(
+                                "Apply changes to {} commit(s)?",
+                                change_count
+                            ));
+                        }
+                    }
+                    _ => {
+                        self.mode = Mode::ViewCommits;
                     }
                 }
-                _ => {
-                    self.mode = Mode::ViewCommits;
-                }
-            },
+            }
             _ => {}
         }
     }
@@ -550,10 +550,6 @@ impl App {
         self.alert_popup_message.clear();
     }
 
-    fn quit(&mut self) {
-        self.running = false;
-    }
-
     fn set_confirm_popup(&mut self, message: String) {
         self.confirm_popup_message = message;
         self.show_confirm_popup = true;
@@ -563,6 +559,19 @@ impl App {
         self.show_confirm_popup = false;
         self.confirm_popup_message.clear();
     }
+
+    fn set_help_popup(&mut self) {
+        self.show_help_popup = true;
+    }
+
+    fn clear_help_popup(&mut self) {
+        self.show_help_popup = false;
+    }
+    
+    fn quit(&mut self) {
+        self.running = false;
+    }
+
 
     fn count_commits_with_changes(&self) -> usize {
         self.commit_items

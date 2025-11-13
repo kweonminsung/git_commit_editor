@@ -1,6 +1,6 @@
 use crate::git::CommitDetail;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Mode {
     ViewCommits,
     EditMessage,
@@ -10,6 +10,47 @@ pub enum Mode {
 impl Default for Mode {
     fn default() -> Self {
         Mode::ViewCommits
+    }
+}
+impl Mode {
+    pub fn display_name(&self) -> &str {
+        match self {
+            Mode::ViewCommits => "View",
+            Mode::EditMessage => "Edit Message",
+            Mode::EditSingleDate => "Edit Single Date",
+            Mode::EditMutipleDate => "Edit Multiple Date",
+        }
+    }
+
+    pub fn get_key_bindings(&self) -> Vec<(&str, &str)> {
+        match self {
+            Mode::ViewCommits => vec![
+                ("↑ ↓", "Move"),
+                ("Space", "Select"),
+                ("Enter", "Edit"),
+                ("h", "Show keys"),
+                ("Esc | Ctrl+C", "Quit"),
+            ],
+            Mode::EditMessage => vec![
+                ("Tab", "Switch area"),
+                ("↑ ↓", "Navigate"),
+                ("← →", "Move cursor"),
+                ("Space", "Toggle"),
+                ("Enter", "Save"),
+                ("h", "Show keys"),
+                ("Esc | Ctrl+C", "Cancel"),
+            ],
+            Mode::EditSingleDate => vec![
+                ("Enter", "Save"),
+                ("h", "Show keys"),
+                ("Esc | Ctrl+C", "Cancel"),
+            ],
+            Mode::EditMutipleDate => vec![
+                ("Enter", "Save"),
+                ("h", "Show keys"),
+                ("Esc | Ctrl+C", "Cancel"),
+            ],
+        }
     }
 }
 
@@ -41,4 +82,18 @@ impl Default for FocusedEditMessageArea {
 pub struct CommitItem {
     pub selected: bool,
     pub commit: CommitDetail,
+}
+
+#[macro_export]
+macro_rules! OK_KEY_CODES {
+    () => {
+        (_, KeyCode::Enter | KeyCode::Char(' ')) 
+    };
+}
+#[macro_export]
+macro_rules! CANCEL_KEY_CODES {
+    () => {
+        (_, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q'))
+            | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C'))
+    };
 }

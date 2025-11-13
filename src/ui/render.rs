@@ -67,6 +67,11 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
     if app.show_confirm_popup {
         render_confirm_popup(app, frame);
     }
+
+    // Help popup
+    if app.show_help_popup {
+        render_help_popup(app, frame);
+    }
 }
 
 fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
@@ -414,16 +419,11 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
 }
 
 fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
+    let mode_name = app.mode.display_name();
+    let footer_text = format!("{} Mode | h to show keys", mode_name);
+    
     frame.render_widget(
-        Line::from(match app.mode {
-            Mode::ViewCommits => {
-                "View Mode: ↑ ↓ to move | Space to select | Enter to Edit | Esc to quit"
-            }
-            Mode::EditMessage => "Edit Message Mode: Tab to switch area | ↑ ↓ to navigate | ← → to move cursor | Space to toggle | Enter to save | Esc to cancel",
-            Mode::EditSingleDate => "Edit Single Date Mode: Enter to save | Esc to cancel",
-            Mode::EditMutipleDate => "Edit Multiple Date Mode: Enter to save | Esc to cancel",
-        })
-        .centered(),
+        Line::from(footer_text).centered(),
         area,
     );
 }
@@ -431,7 +431,7 @@ fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
 fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_cnt: usize) {
     frame.render_widget(Clear, frame.area());
 
-    let area = popup_area(frame.area(), 35, 7);
+    let area = popup_area(frame.area(), 35, 8);
     let text = Paragraph::new(vec![
         Line::from("Edit Commit Message").centered().style(
             if app.edit_mode_select_popup_cursor == 0 {
@@ -463,6 +463,7 @@ fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_c
                 Style::default().fg(Color::DarkGray)
             }),
         Line::from(""),
+        Line::from("Enter: Confirm").centered(),
         Line::from("Esc: cancel").centered(),
     ])
     .centered()
@@ -478,11 +479,11 @@ fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_c
 fn render_alert_popup(app: &App, frame: &mut Frame) {
     frame.render_widget(Clear, frame.area());
 
-    let area = popup_area(frame.area(), 100, 5);
+    let area = popup_area(frame.area(), 50, 5);
     let text = Paragraph::new(vec![
         Line::from(app.alert_popup_message.clone()).centered(),
         Line::from(""),
-        Line::from("(Enter or Esc)").centered(),
+        Line::from("(Press any key)"),
     ])
     .centered()
     .block(
@@ -497,7 +498,7 @@ fn render_alert_popup(app: &App, frame: &mut Frame) {
 fn render_confirm_popup(app: &App, frame: &mut Frame) {
     frame.render_widget(Clear, frame.area());
 
-    let area = popup_area(frame.area(), 50, 6);
+    let area = popup_area(frame.area(), 40, 6);
     let text = Paragraph::new(vec![
         Line::from(app.confirm_popup_message.clone()).centered(),
         Line::from(""),
@@ -513,6 +514,43 @@ fn render_confirm_popup(app: &App, frame: &mut Frame) {
     );
 
     frame.render_widget(text, area);
+}
+
+fn render_help_popup(app: &App, frame: &mut Frame) {
+    frame.render_widget(Clear, frame.area());
+    
+    let key_bindings = app.mode.get_key_bindings();
+    
+    // Calculate popup height based on key bindings count
+    let popup_height = (key_bindings.len() as u16) + 6; // title + padding + bindings + footer
+    let popup_area = popup_area(frame.area(), 45, popup_height);
+    
+    // Create help content
+    let mut lines = vec![
+        Line::from(format!("{} Mode - Key Bindings", app.mode.display_name()))
+            .centered(),
+        Line::from(""),
+    ];
+    
+    for (key, description) in key_bindings {
+        lines.push(
+            Line::from(format!("  {:20} {}", key, description))
+                .style(Style::default()),
+        );
+    }
+    
+    lines.push(Line::from(""));
+    lines.push(Line::from("(Press any key)").centered());
+    
+    let help_text = Paragraph::new(lines)
+        .block(
+            Block::new()
+                .borders(Borders::ALL)
+                .title(" Help ")
+                .title_alignment(Alignment::Center),
+        );
+    
+    frame.render_widget(help_text, popup_area);
 }
 
 pub fn popup_area(area: Rect, width: u16, height: u16) -> Rect {
