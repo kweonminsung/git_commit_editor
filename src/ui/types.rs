@@ -3,7 +3,8 @@ use crate::git::CommitDetail;
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Mode {
     ViewCommits,
-    EditMessage,
+    EditSingleMessage,
+    EditMultipleMessage,
     EditSingleDate,
     EditMutipleDate,
 }
@@ -16,7 +17,8 @@ impl Mode {
     pub fn display_name(&self) -> &str {
         match self {
             Mode::ViewCommits => "View",
-            Mode::EditMessage => "Edit Message",
+            Mode::EditSingleMessage => "Edit Single Message",
+            Mode::EditMultipleMessage => "Edit Multiple Message",
             Mode::EditSingleDate => "Edit Single Date",
             Mode::EditMutipleDate => "Edit Multiple Date",
         }
@@ -32,7 +34,12 @@ impl Mode {
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Quit"),
             ],
-            Mode::EditMessage => vec![
+            Mode::EditSingleMessage => vec![
+                ("Enter", "Save"),
+                ("Ctrl+h", "Show keys"),
+                ("Esc | Ctrl+C", "Cancel"),
+            ],
+            Mode::EditMultipleMessage => vec![
                 ("Tab", "Switch area"),
                 ("↑ ↓", "Navigate"),
                 ("← →", "Move cursor"),
@@ -89,25 +96,34 @@ pub struct CommitItem {
 #[macro_export]
 macro_rules! OK_KEY_CODES {
     () => {
-        (_, KeyCode::Enter | KeyCode::Char(' ')) 
+        (_, KeyCode::Enter | KeyCode::Char(' '))
     };
 }
 #[macro_export]
 macro_rules! CANCEL_KEY_CODES {
     () => {
         (_, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q'))
-            | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C'))
+            | (
+                KeyModifiers::CONTROL,
+                KeyCode::Char('c') | KeyCode::Char('C'),
+            )
     };
 }
 #[macro_export]
 macro_rules! HELP_KEY_CODES {
     () => {
-        (KeyModifiers::CONTROL, KeyCode::Char('H') | KeyCode::Char('h'))
+        (
+            KeyModifiers::CONTROL,
+            KeyCode::Char('H') | KeyCode::Char('h'),
+        )
     };
 }
 #[macro_export]
 macro_rules! SELECT_ALL_KEY_CODES {
     () => {
-        (KeyModifiers::CONTROL, KeyCode::Char('a') | KeyCode::Char('A'))
+        (
+            KeyModifiers::CONTROL,
+            KeyCode::Char('a') | KeyCode::Char('A'),
+        )
     };
 }

@@ -34,9 +34,9 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
             Length(0)
         },
         match app.mode {
-            Mode::EditMessage => Length(7),
-            Mode::EditSingleDate | Mode::EditMutipleDate => Length(10),
-            Mode::ViewCommits => Length(0),
+            Mode::EditMultipleMessage => Length(7),
+            Mode::EditMutipleDate => Length(10),
+            Mode::EditSingleMessage | Mode::EditSingleDate | Mode::ViewCommits => Length(0),
         },
         Length(1),
     ]);
@@ -44,12 +44,16 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
     let [graph_area, graph_info_area, control_area, footer_area] = vertical.areas(frame.area());
 
     render_graph_area(app, frame, graph_area);
-    if app.mode == Mode::ViewCommits {
-        render_graph_area(app, frame, graph_area);
-        render_graph_info_area(frame, graph_info_area, selected_commit_cnt);
-    } else {
-        render_graph_with_diff(app, frame, graph_area);
-        render_control_area(app, frame, control_area);
+    match app.mode {
+        Mode::ViewCommits => {
+            render_graph_area(app, frame, graph_area);
+            render_graph_info_area(frame, graph_info_area, selected_commit_cnt);
+        }
+        Mode::EditMultipleMessage | Mode::EditMutipleDate => {
+            render_graph_with_diff(app, frame, graph_area);
+            render_control_area(app, frame, control_area);
+        }
+        _ => {}
     }
     render_footer_area(app, frame, footer_area);
 
@@ -288,7 +292,7 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(border_block, area);
 
     match app.mode {
-        Mode::EditMessage => {
+        Mode::EditMultipleMessage => {
             let vertical = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]);
             let [checkboxes_area, input_area] = vertical.areas(inner_area);
 
@@ -338,7 +342,8 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
 
             // Search All Matches checkbox
             let search_all_matches_focused = app.focused_area == FocusedArea::ControlArea
-                && app.focused_edit_message_area == FocusedEditMessageArea::SearchAllMatchesCheckbox;
+                && app.focused_edit_message_area
+                    == FocusedEditMessageArea::SearchAllMatchesCheckbox;
             let search_all_matches_label = Paragraph::new(Line::from("Search All Matches "))
                 .alignment(Alignment::Right)
                 .style(if search_all_matches_focused {
@@ -348,19 +353,20 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
                 });
             frame.render_widget(search_all_matches_label, search_all_matches_label_area);
 
-            let search_all_matches_checkbox_text = if app.search_all_matches {
-                "[x]"
-            } else {
-                "[ ]"
-            };
-            let search_all_matches_checkbox = Paragraph::new(Line::from(search_all_matches_checkbox_text))
-                .alignment(Alignment::Left)
-                .style(if search_all_matches_focused {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                });
-            frame.render_widget(search_all_matches_checkbox, search_all_matches_checkbox_area);
+            let search_all_matches_checkbox_text =
+                if app.search_all_matches { "[x]" } else { "[ ]" };
+            let search_all_matches_checkbox =
+                Paragraph::new(Line::from(search_all_matches_checkbox_text))
+                    .alignment(Alignment::Left)
+                    .style(if search_all_matches_focused {
+                        Style::default().fg(Color::Yellow)
+                    } else {
+                        Style::default()
+                    });
+            frame.render_widget(
+                search_all_matches_checkbox,
+                search_all_matches_checkbox_area,
+            );
 
             // Case Sensitive checkbox
             let case_sensitive_focused = app.focused_area == FocusedArea::ControlArea
@@ -451,29 +457,19 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
 fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
     let mode_name = app.mode.display_name();
     let footer_text = format!("{} Mode | Ctrl+h to show keys", mode_name);
-    
-    frame.render_widget(
-        Line::from(footer_text).centered(),
-        area,
-    );
+
+    frame.render_widget(Line::from(footer_text).centered(), area);
 }
 
 fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_cnt: usize) {
     frame.render_widget(Clear, frame.area());
 
-    let area = popup_area(frame.area(), 35, 8);
+    let area = popup_area(frame.area(), 35, 9);
     let text = Paragraph::new(vec![
-        Line::from("Edit Commit Message").centered().style(
-            if app.edit_mode_select_popup_cursor == 0 {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default()
-            },
-        ),
-        Line::from("Edit Commit Date(Single)")
+        Line::from("Edit Commit Message(Single)")
             .centered()
             .style(if selected_commit_cnt == 1 {
-                if app.edit_mode_select_popup_cursor == 1 {
+                if app.edit_mode_select_popup_cursor == 0 {
                     Style::default().fg(Color::Yellow)
                 } else {
                     Style::default()
@@ -481,9 +477,16 @@ fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_c
             } else {
                 Style::default().fg(Color::DarkGray)
             }),
-        Line::from("Edit Commit Date(Multiple)")
+        Line::from("Edit Commit Message(Multiple)")
             .centered()
-            .style(if selected_commit_cnt > 1 {
+            .style(if app.edit_mode_select_popup_cursor == 1 {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            }),
+        Line::from("Edit Commit Date(Single)")
+            .centered()
+            .style(if selected_commit_cnt == 1 {
                 if app.edit_mode_select_popup_cursor == 2 {
                     Style::default().fg(Color::Yellow)
                 } else {
@@ -492,6 +495,13 @@ fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_c
             } else {
                 Style::default().fg(Color::DarkGray)
             }),
+        Line::from("Edit Commit Date(Multiple)").centered().style(
+            if app.edit_mode_select_popup_cursor == 3 {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            },
+        ),
         Line::from(""),
         Line::from("Enter: Confirm").centered(),
         Line::from("Esc: Cancel").centered(),
@@ -548,38 +558,33 @@ fn render_confirm_popup(app: &App, frame: &mut Frame) {
 
 fn render_help_popup(app: &App, frame: &mut Frame) {
     frame.render_widget(Clear, frame.area());
-    
+
     let key_bindings = app.mode.get_key_bindings();
-    
+
     // Calculate popup height based on key bindings count
     let popup_height = (key_bindings.len() as u16) + 6; // title + padding + bindings + footer
     let popup_area = popup_area(frame.area(), 45, popup_height);
-    
+
     // Create help content
     let mut lines = vec![
-        Line::from(format!("{} Mode - Key Bindings", app.mode.display_name()))
-            .centered(),
+        Line::from(format!("{} Mode - Key Bindings", app.mode.display_name())).centered(),
         Line::from(""),
     ];
-    
+
     for (key, description) in key_bindings {
-        lines.push(
-            Line::from(format!("  {:20} {}", key, description))
-                .style(Style::default()),
-        );
+        lines.push(Line::from(format!("  {:20} {}", key, description)).style(Style::default()));
     }
-    
+
     lines.push(Line::from(""));
     lines.push(Line::from("(Press any key)").centered());
-    
-    let help_text = Paragraph::new(lines)
-        .block(
-            Block::new()
-                .borders(Borders::ALL)
-                .title(" Help ")
-                .title_alignment(Alignment::Center),
-        );
-    
+
+    let help_text = Paragraph::new(lines).block(
+        Block::new()
+            .borders(Borders::ALL)
+            .title(" Help ")
+            .title_alignment(Alignment::Center),
+    );
+
     frame.render_widget(help_text, popup_area);
 }
 

@@ -4,7 +4,10 @@ use ratatui::DefaultTerminal;
 
 use super::{CommitItem, Mode, render};
 use crate::{
-    CANCEL_KEY_CODES, HELP_KEY_CODES, OK_KEY_CODES, SELECT_ALL_KEY_CODES, error::Error, git, ui::types::{FocusedArea, FocusedEditMessageArea}
+    CANCEL_KEY_CODES, HELP_KEY_CODES, OK_KEY_CODES, SELECT_ALL_KEY_CODES,
+    error::Error,
+    git,
+    ui::types::{FocusedArea, FocusedEditMessageArea},
 };
 
 #[derive(Debug, Default)]
@@ -142,7 +145,7 @@ impl App {
                 OK_KEY_CODES!() => {
                     self.clear_confirm_popup();
 
-                    if self.mode == Mode::EditMessage {
+                    if self.mode == Mode::EditMultipleMessage {
                         if let Err(e) = self.apply_message_changes().await {
                             self.set_alert_popup(format!("Failed to apply changes: {}", e));
                         } else {
@@ -164,21 +167,36 @@ impl App {
             let selected_commit_cnt = self.count_selected_commits();
 
             match (key.modifiers, key.code) {
-                (_, KeyCode::Up | KeyCode::Down) => {
+                (_, KeyCode::Up) => {
+                    self.edit_mode_select_popup_cursor =
+                        match (selected_commit_cnt, self.edit_mode_select_popup_cursor) {
+                            (1, 0) => 3,
+                            (1, 1) => 0,
+                            (1, 2) => 1,
+                            (1, 3) => 2,
+                            (_, 1) => 3, // n >= 1
+                            (_, 3) => 1,
+                            _ => self.edit_mode_select_popup_cursor,
+                        };
+                }
+                (_, KeyCode::Down) => {
                     self.edit_mode_select_popup_cursor =
                         match (selected_commit_cnt, self.edit_mode_select_popup_cursor) {
                             (1, 0) => 1,
-                            (1, 1) => 0,
-                            (_, 0) => 2, // n >= 1
-                            (_, 2) => 0,
+                            (1, 1) => 2,
+                            (1, 2) => 3,
+                            (1, 3) => 0,
+                            (_, 1) => 3, // n >= 1
+                            (_, 3) => 1,
                             _ => self.edit_mode_select_popup_cursor,
                         };
                 }
                 OK_KEY_CODES!() => {
                     match self.edit_mode_select_popup_cursor {
-                        0 => self.mode = Mode::EditMessage,
-                        1 => self.mode = Mode::EditSingleDate,
-                        2 => self.mode = Mode::EditMutipleDate,
+                        0 => self.mode = Mode::EditSingleMessage,
+                        1 => self.mode = Mode::EditMultipleMessage,
+                        2 => self.mode = Mode::EditSingleDate,
+                        3 => self.mode = Mode::EditMutipleDate,
                         _ => {}
                     }
                     self.clear_edit_mode_select_popup();
@@ -224,7 +242,9 @@ impl App {
                 };
             }
             (_, KeyCode::Up) => {
-                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                if self.mode == Mode::EditMultipleMessage
+                    && self.focused_area == FocusedArea::ControlArea
+                {
                     // Navigate within EditMessage control area
                     self.focused_edit_message_area = match self.focused_edit_message_area {
                         FocusedEditMessageArea::UseRegexCheckbox => {
@@ -241,8 +261,10 @@ impl App {
                         }
                         FocusedEditMessageArea::AfterInput => FocusedEditMessageArea::BeforeInput,
                     };
-                } else if (self.mode == Mode::ViewCommits || self.focused_area == FocusedArea::GraphArea)
-                    && self.graph_area_scroll > 0 {
+                } else if (self.mode == Mode::ViewCommits
+                    || self.focused_area == FocusedArea::GraphArea)
+                    && self.graph_area_scroll > 0
+                {
                     self.graph_area_scroll -= 1;
                     self.graph_area_scroll_state = self
                         .graph_area_scroll_state
@@ -250,7 +272,9 @@ impl App {
                 }
             }
             (_, KeyCode::Down) => {
-                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                if self.mode == Mode::EditMultipleMessage
+                    && self.focused_area == FocusedArea::ControlArea
+                {
                     // Navigate within EditMessage control area
                     self.focused_edit_message_area = match self.focused_edit_message_area {
                         FocusedEditMessageArea::UseRegexCheckbox => {
@@ -267,8 +291,10 @@ impl App {
                             FocusedEditMessageArea::UseRegexCheckbox
                         }
                     };
-                } else if (self.mode == Mode::ViewCommits || self.focused_area == FocusedArea::GraphArea)
-                    && self.graph_area_scroll + 1 < self.commit_items_cnt {
+                } else if (self.mode == Mode::ViewCommits
+                    || self.focused_area == FocusedArea::GraphArea)
+                    && self.graph_area_scroll + 1 < self.commit_items_cnt
+                {
                     self.graph_area_scroll += 1;
                     self.graph_area_scroll_state = self
                         .graph_area_scroll_state
@@ -276,7 +302,9 @@ impl App {
                 }
             }
             (_, KeyCode::Left) => {
-                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                if self.mode == Mode::EditMultipleMessage
+                    && self.focused_area == FocusedArea::ControlArea
+                {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
                             if self.before_input_cursor > 0 {
@@ -293,7 +321,9 @@ impl App {
                 }
             }
             (_, KeyCode::Right) => {
-                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                if self.mode == Mode::EditMultipleMessage
+                    && self.focused_area == FocusedArea::ControlArea
+                {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
                             let char_len = Self::char_count(&self.commit_msg_before_input);
@@ -312,7 +342,9 @@ impl App {
                 }
             }
             (_, KeyCode::Home) => {
-                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                if self.mode == Mode::EditMultipleMessage
+                    && self.focused_area == FocusedArea::ControlArea
+                {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
                             self.before_input_cursor = 0;
@@ -325,7 +357,9 @@ impl App {
                 }
             }
             (_, KeyCode::End) => {
-                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                if self.mode == Mode::EditMultipleMessage
+                    && self.focused_area == FocusedArea::ControlArea
+                {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
                             self.before_input_cursor =
@@ -340,7 +374,9 @@ impl App {
                 }
             }
             (_, KeyCode::Char(' ')) => {
-                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                if self.mode == Mode::EditMultipleMessage
+                    && self.focused_area == FocusedArea::ControlArea
+                {
                     // Toggle checkbox or add space to input
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::UseRegexCheckbox => {
@@ -376,7 +412,9 @@ impl App {
                 }
             }
             (_, KeyCode::Char(c)) => {
-                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                if self.mode == Mode::EditMultipleMessage
+                    && self.focused_area == FocusedArea::ControlArea
+                {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
                             let byte_idx = Self::char_to_byte_index(
@@ -399,7 +437,9 @@ impl App {
                 }
             }
             (_, KeyCode::Backspace) => {
-                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                if self.mode == Mode::EditMultipleMessage
+                    && self.focused_area == FocusedArea::ControlArea
+                {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
                             if self.before_input_cursor > 0 {
@@ -426,7 +466,9 @@ impl App {
                 }
             }
             (_, KeyCode::Delete) => {
-                if self.mode == Mode::EditMessage && self.focused_area == FocusedArea::ControlArea {
+                if self.mode == Mode::EditMultipleMessage
+                    && self.focused_area == FocusedArea::ControlArea
+                {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
                             let char_len = Self::char_count(&self.commit_msg_before_input);
@@ -463,7 +505,7 @@ impl App {
                         }
                         self.set_edit_mode_select_popup();
                     }
-                    Mode::EditMessage => {
+                    Mode::EditMultipleMessage => {
                         // Show confirm popup
                         let change_count = self.count_commits_with_changes();
                         if change_count == 0 {
@@ -595,6 +637,11 @@ impl App {
 
     fn set_edit_mode_select_popup(&mut self) {
         self.show_edit_mode_select_popup = true;
+        self.edit_mode_select_popup_cursor = if self.count_selected_commits() == 1 {
+            0
+        } else {
+            1
+        };
     }
 
     fn clear_edit_mode_select_popup(&mut self) {
@@ -629,11 +676,10 @@ impl App {
     fn clear_help_popup(&mut self) {
         self.show_help_popup = false;
     }
-    
+
     fn quit(&mut self) {
         self.running = false;
     }
-
 
     fn count_commits_with_changes(&self) -> usize {
         self.commit_items
