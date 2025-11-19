@@ -36,7 +36,7 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
         match app.mode {
             Mode::EditMultipleMessage => Length(7),
             Mode::EditMutipleDate => Length(10),
-            Mode::EditSingleMessage | Mode::EditSingleDate | Mode::ViewCommits => Length(0),
+            Mode::EditSingleCommit | Mode::ViewCommits => Length(0),
         },
         Length(1),
     ]);
@@ -461,12 +461,14 @@ fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(Line::from(footer_text).centered(), area);
 }
 
+fn render_edit_single_commit() {}
+
 fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_cnt: usize) {
     frame.render_widget(Clear, frame.area());
 
-    let area = popup_area(frame.area(), 35, 9);
+    let area = popup_area(frame.area(), 35, 8);
     let text = Paragraph::new(vec![
-        Line::from("Edit Commit Message(Single)")
+        Line::from("Edit Single Commit")
             .centered()
             .style(if selected_commit_cnt == 1 {
                 if app.edit_mode_select_popup_cursor == 0 {
@@ -484,19 +486,8 @@ fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_c
             } else {
                 Style::default()
             }),
-        Line::from("Edit Commit Date(Single)")
-            .centered()
-            .style(if selected_commit_cnt == 1 {
-                if app.edit_mode_select_popup_cursor == 2 {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                }
-            } else {
-                Style::default().fg(Color::DarkGray)
-            }),
         Line::from("Edit Commit Date(Multiple)").centered().style(
-            if app.edit_mode_select_popup_cursor == 3 {
+            if app.edit_mode_select_popup_cursor == 2 {
                 Style::default().fg(Color::Yellow)
             } else {
                 Style::default()

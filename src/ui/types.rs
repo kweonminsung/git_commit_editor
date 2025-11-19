@@ -3,9 +3,8 @@ use crate::git::CommitDetail;
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Mode {
     ViewCommits,
-    EditSingleMessage,
+    EditSingleCommit,
     EditMultipleMessage,
-    EditSingleDate,
     EditMutipleDate,
 }
 impl Default for Mode {
@@ -17,9 +16,8 @@ impl Mode {
     pub fn display_name(&self) -> &str {
         match self {
             Mode::ViewCommits => "View",
-            Mode::EditSingleMessage => "Edit Single Message",
+            Mode::EditSingleCommit => "Edit Single Commit",
             Mode::EditMultipleMessage => "Edit Multiple Message",
-            Mode::EditSingleDate => "Edit Single Date",
             Mode::EditMutipleDate => "Edit Multiple Date",
         }
     }
@@ -34,7 +32,7 @@ impl Mode {
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Quit"),
             ],
-            Mode::EditSingleMessage => vec![
+            Mode::EditSingleCommit => vec![
                 ("Enter", "Save"),
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Cancel"),
@@ -44,11 +42,6 @@ impl Mode {
                 ("↑ ↓", "Navigate"),
                 ("← →", "Move cursor"),
                 ("Space", "Toggle"),
-                ("Enter", "Save"),
-                ("Ctrl+h", "Show keys"),
-                ("Esc | Ctrl+C", "Cancel"),
-            ],
-            Mode::EditSingleDate => vec![
                 ("Enter", "Save"),
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Cancel"),

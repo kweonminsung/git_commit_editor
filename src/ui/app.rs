@@ -170,12 +170,11 @@ impl App {
                 (_, KeyCode::Up) => {
                     self.edit_mode_select_popup_cursor =
                         match (selected_commit_cnt, self.edit_mode_select_popup_cursor) {
-                            (1, 0) => 3,
+                            (1, 0) => 2,
                             (1, 1) => 0,
                             (1, 2) => 1,
-                            (1, 3) => 2,
-                            (_, 1) => 3, // n >= 1
-                            (_, 3) => 1,
+                            (_, 1) => 2, // n >= 1
+                            (_, 2) => 1,
                             _ => self.edit_mode_select_popup_cursor,
                         };
                 }
@@ -184,19 +183,17 @@ impl App {
                         match (selected_commit_cnt, self.edit_mode_select_popup_cursor) {
                             (1, 0) => 1,
                             (1, 1) => 2,
-                            (1, 2) => 3,
-                            (1, 3) => 0,
-                            (_, 1) => 3, // n >= 1
-                            (_, 3) => 1,
+                            (1, 2) => 0,
+                            (_, 1) => 2, // n >= 1
+                            (_, 2) => 1,
                             _ => self.edit_mode_select_popup_cursor,
                         };
                 }
                 OK_KEY_CODES!() => {
                     match self.edit_mode_select_popup_cursor {
-                        0 => self.mode = Mode::EditSingleMessage,
+                        0 => self.mode = Mode::EditSingleCommit,
                         1 => self.mode = Mode::EditMultipleMessage,
-                        2 => self.mode = Mode::EditSingleDate,
-                        3 => self.mode = Mode::EditMutipleDate,
+                        2 => self.mode = Mode::EditMutipleDate,
                         _ => {}
                     }
                     self.clear_edit_mode_select_popup();
