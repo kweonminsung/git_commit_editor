@@ -28,6 +28,7 @@ impl Mode {
                 ("↑ ↓", "Move"),
                 ("Space", "Select"),
                 ("Enter", "Edit"),
+                ("Ctrl+a", "Select All"),
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Quit"),
             ],
@@ -68,6 +69,7 @@ impl Default for FocusedArea {
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum FocusedEditMessageArea {
     UseRegexCheckbox,
+    SearchAllMatchesCheckbox,
     CaseSensitiveCheckbox,
     BeforeInput,
     AfterInput,
@@ -101,5 +103,11 @@ macro_rules! CANCEL_KEY_CODES {
 macro_rules! HELP_KEY_CODES {
     () => {
         (KeyModifiers::CONTROL, KeyCode::Char('H') | KeyCode::Char('h'))
+    };
+}
+#[macro_export]
+macro_rules! SELECT_ALL_KEY_CODES {
+    () => {
+        (KeyModifiers::CONTROL, KeyCode::Char('a') | KeyCode::Char('A'))
     };
 }

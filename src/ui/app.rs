@@ -4,7 +4,7 @@ use ratatui::DefaultTerminal;
 
 use super::{CommitItem, Mode, render};
 use crate::{
-    CANCEL_KEY_CODES, HELP_KEY_CODES, OK_KEY_CODES, error::Error, git, ui::types::{FocusedArea, FocusedEditMessageArea}
+    CANCEL_KEY_CODES, HELP_KEY_CODES, OK_KEY_CODES, SELECT_ALL_KEY_CODES, error::Error, git, ui::types::{FocusedArea, FocusedEditMessageArea}
 };
 
 #[derive(Debug, Default)]
@@ -40,6 +40,8 @@ pub struct App {
     pub after_input_cursor: usize,
     /// Use regex filter in commit message editing.
     pub use_regex_filter: bool,
+    /// Search all matches filter in commit message editing.
+    pub search_all_matches: bool,
     /// Case sensitive filter in commit message editing.
     pub case_sensitive_filter: bool,
     /// Commit message before filter.
@@ -202,6 +204,14 @@ impl App {
                     self.focused_edit_message_area = FocusedEditMessageArea::default();
                 }
             }
+            SELECT_ALL_KEY_CODES!() => {
+                if self.mode == Mode::ViewCommits {
+                    let all_selected = self.count_selected_commits() == self.commit_items_cnt;
+                    for item in &mut self.commit_items {
+                        item.selected = !all_selected;
+                    }
+                }
+            }
             (_, KeyCode::Tab | KeyCode::BackTab) => {
                 if self.mode == Mode::ViewCommits {
                     return;
@@ -220,8 +230,11 @@ impl App {
                         FocusedEditMessageArea::UseRegexCheckbox => {
                             FocusedEditMessageArea::AfterInput
                         }
-                        FocusedEditMessageArea::CaseSensitiveCheckbox => {
+                        FocusedEditMessageArea::SearchAllMatchesCheckbox => {
                             FocusedEditMessageArea::UseRegexCheckbox
+                        }
+                        FocusedEditMessageArea::CaseSensitiveCheckbox => {
+                            FocusedEditMessageArea::SearchAllMatchesCheckbox
                         }
                         FocusedEditMessageArea::BeforeInput => {
                             FocusedEditMessageArea::CaseSensitiveCheckbox
@@ -241,6 +254,9 @@ impl App {
                     // Navigate within EditMessage control area
                     self.focused_edit_message_area = match self.focused_edit_message_area {
                         FocusedEditMessageArea::UseRegexCheckbox => {
+                            FocusedEditMessageArea::SearchAllMatchesCheckbox
+                        }
+                        FocusedEditMessageArea::SearchAllMatchesCheckbox => {
                             FocusedEditMessageArea::CaseSensitiveCheckbox
                         }
                         FocusedEditMessageArea::CaseSensitiveCheckbox => {
@@ -329,6 +345,9 @@ impl App {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::UseRegexCheckbox => {
                             self.use_regex_filter = !self.use_regex_filter;
+                        }
+                        FocusedEditMessageArea::SearchAllMatchesCheckbox => {
+                            self.search_all_matches = !self.search_all_matches;
                         }
                         FocusedEditMessageArea::CaseSensitiveCheckbox => {
                             self.case_sensitive_filter = !self.case_sensitive_filter;
@@ -482,17 +501,30 @@ impl App {
             match regex::Regex::new(&self.commit_msg_before_input) {
                 Ok(re) => {
                     if self.case_sensitive_filter {
-                        re.replace_all(message, self.commit_msg_after_input.as_str())
-                            .to_string()
+                        if self.search_all_matches {
+                            re.replace_all(message, self.commit_msg_after_input.as_str())
+                                .to_string()
+                        } else {
+                            re.replace(message, self.commit_msg_after_input.as_str())
+                                .to_string()
+                        }
                     } else {
                         // Case insensitive regex
                         match regex::RegexBuilder::new(&self.commit_msg_before_input)
                             .case_insensitive(true)
                             .build()
                         {
-                            Ok(re_ci) => re_ci
-                                .replace_all(message, self.commit_msg_after_input.as_str())
-                                .to_string(),
+                            Ok(re_ci) => {
+                                if self.search_all_matches {
+                                    re_ci
+                                        .replace_all(message, self.commit_msg_after_input.as_str())
+                                        .to_string()
+                                } else {
+                                    re_ci
+                                        .replace(message, self.commit_msg_after_input.as_str())
+                                        .to_string()
+                                }
+                            }
                             Err(_) => message.to_string(),
                         }
                     }
@@ -501,31 +533,61 @@ impl App {
             }
         } else {
             // Plain text replacement
-            if self.case_sensitive_filter {
-                message.replace(&self.commit_msg_before_input, &self.commit_msg_after_input)
-            } else {
-                // Case insensitive plain text replacement
-                let lower_message = message.to_lowercase();
-                let lower_pattern = self.commit_msg_before_input.to_lowercase();
-
-                if let Some(_pos) = lower_message.find(&lower_pattern) {
-                    let mut result = String::new();
-                    let mut last_end = 0;
-                    let mut search_from = 0;
-
-                    while let Some(match_pos) =
-                        message[search_from..].to_lowercase().find(&lower_pattern)
-                    {
-                        let actual_pos = search_from + match_pos;
-                        result.push_str(&message[last_end..actual_pos]);
-                        result.push_str(&self.commit_msg_after_input);
-                        last_end = actual_pos + self.commit_msg_before_input.len();
-                        search_from = last_end;
-                    }
-                    result.push_str(&message[last_end..]);
-                    result
+            if self.search_all_matches {
+                // Replace all occurrences
+                if self.case_sensitive_filter {
+                    message.replace(&self.commit_msg_before_input, &self.commit_msg_after_input)
                 } else {
-                    message.to_string()
+                    // Case insensitive plain text replacement (all matches)
+                    let lower_message = message.to_lowercase();
+                    let lower_pattern = self.commit_msg_before_input.to_lowercase();
+
+                    if lower_message.contains(&lower_pattern) {
+                        let mut result = String::new();
+                        let mut last_end = 0;
+                        let mut search_from = 0;
+
+                        while let Some(match_pos) =
+                            message[search_from..].to_lowercase().find(&lower_pattern)
+                        {
+                            let actual_pos = search_from + match_pos;
+                            result.push_str(&message[last_end..actual_pos]);
+                            result.push_str(&self.commit_msg_after_input);
+                            last_end = actual_pos + self.commit_msg_before_input.len();
+                            search_from = last_end;
+                        }
+                        result.push_str(&message[last_end..]);
+                        result
+                    } else {
+                        message.to_string()
+                    }
+                }
+            } else {
+                // Replace only first occurrence
+                if self.case_sensitive_filter {
+                    if let Some(pos) = message.find(&self.commit_msg_before_input) {
+                        let mut result = String::new();
+                        result.push_str(&message[..pos]);
+                        result.push_str(&self.commit_msg_after_input);
+                        result.push_str(&message[pos + self.commit_msg_before_input.len()..]);
+                        result
+                    } else {
+                        message.to_string()
+                    }
+                } else {
+                    // Case insensitive plain text replacement (first match only)
+                    let lower_message = message.to_lowercase();
+                    let lower_pattern = self.commit_msg_before_input.to_lowercase();
+
+                    if let Some(match_pos) = lower_message.find(&lower_pattern) {
+                        let mut result = String::new();
+                        result.push_str(&message[..match_pos]);
+                        result.push_str(&self.commit_msg_after_input);
+                        result.push_str(&message[match_pos + self.commit_msg_before_input.len()..]);
+                        result
+                    } else {
+                        message.to_string()
+                    }
                 }
             }
         }

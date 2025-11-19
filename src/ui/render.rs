@@ -297,6 +297,8 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
                 Constraint::Fill(1),
                 Constraint::Length(12),
                 Constraint::Length(5),
+                Constraint::Length(20),
+                Constraint::Length(5),
                 Constraint::Length(15),
                 Constraint::Length(5),
                 Constraint::Fill(1),
@@ -305,6 +307,8 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
                 _,
                 use_regex_label_area,
                 use_regex_checkbox_area,
+                search_all_matches_label_area,
+                search_all_matches_checkbox_area,
                 case_sensitive_label_area,
                 case_sensitive_checkbox_area,
                 _,
@@ -331,6 +335,32 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
                     Style::default()
                 });
             frame.render_widget(use_regex_checkbox, use_regex_checkbox_area);
+
+            // Search All Matches checkbox
+            let search_all_matches_focused = app.focused_area == FocusedArea::ControlArea
+                && app.focused_edit_message_area == FocusedEditMessageArea::SearchAllMatchesCheckbox;
+            let search_all_matches_label = Paragraph::new(Line::from("Search All Matches "))
+                .alignment(Alignment::Right)
+                .style(if search_all_matches_focused {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    Style::default()
+                });
+            frame.render_widget(search_all_matches_label, search_all_matches_label_area);
+
+            let search_all_matches_checkbox_text = if app.search_all_matches {
+                "[x]"
+            } else {
+                "[ ]"
+            };
+            let search_all_matches_checkbox = Paragraph::new(Line::from(search_all_matches_checkbox_text))
+                .alignment(Alignment::Left)
+                .style(if search_all_matches_focused {
+                    Style::default().fg(Color::Yellow)
+                } else {
+                    Style::default()
+                });
+            frame.render_widget(search_all_matches_checkbox, search_all_matches_checkbox_area);
 
             // Case Sensitive checkbox
             let case_sensitive_focused = app.focused_area == FocusedArea::ControlArea
