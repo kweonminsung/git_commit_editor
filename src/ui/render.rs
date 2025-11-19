@@ -420,7 +420,7 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
 
 fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
     let mode_name = app.mode.display_name();
-    let footer_text = format!("{} Mode | h to show keys", mode_name);
+    let footer_text = format!("{} Mode | Ctrl+h to show keys", mode_name);
     
     frame.render_widget(
         Line::from(footer_text).centered(),
@@ -464,7 +464,7 @@ fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_c
             }),
         Line::from(""),
         Line::from("Enter: Confirm").centered(),
-        Line::from("Esc: cancel").centered(),
+        Line::from("Esc: Cancel").centered(),
     ])
     .centered()
     .block(

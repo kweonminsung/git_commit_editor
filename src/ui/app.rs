@@ -4,7 +4,7 @@ use ratatui::DefaultTerminal;
 
 use super::{CommitItem, Mode, render};
 use crate::{
-    CANCEL_KEY_CODES, OK_KEY_CODES, error::Error, git, ui::types::{FocusedArea, FocusedEditMessageArea}
+    CANCEL_KEY_CODES, HELP_KEY_CODES, OK_KEY_CODES, error::Error, git, ui::types::{FocusedArea, FocusedEditMessageArea}
 };
 
 #[derive(Debug, Default)]
@@ -190,7 +190,7 @@ impl App {
         }
 
         match (key.modifiers, key.code) {
-            (_, KeyCode::Char('h') | KeyCode::Char('H')) => {
+            HELP_KEY_CODES!() => {
                 self.set_help_popup();
             }
             CANCEL_KEY_CODES!() => {

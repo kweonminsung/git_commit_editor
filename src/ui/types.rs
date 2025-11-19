@@ -28,7 +28,7 @@ impl Mode {
                 ("↑ ↓", "Move"),
                 ("Space", "Select"),
                 ("Enter", "Edit"),
-                ("h", "Show keys"),
+                ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Quit"),
             ],
             Mode::EditMessage => vec![
@@ -37,17 +37,17 @@ impl Mode {
                 ("← →", "Move cursor"),
                 ("Space", "Toggle"),
                 ("Enter", "Save"),
-                ("h", "Show keys"),
+                ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Cancel"),
             ],
             Mode::EditSingleDate => vec![
                 ("Enter", "Save"),
-                ("h", "Show keys"),
+                ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Cancel"),
             ],
             Mode::EditMutipleDate => vec![
                 ("Enter", "Save"),
-                ("h", "Show keys"),
+                ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Cancel"),
             ],
         }
@@ -95,5 +95,11 @@ macro_rules! CANCEL_KEY_CODES {
     () => {
         (_, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q'))
             | (KeyModifiers::CONTROL, KeyCode::Char('c') | KeyCode::Char('C'))
+    };
+}
+#[macro_export]
+macro_rules! HELP_KEY_CODES {
+    () => {
+        (KeyModifiers::CONTROL, KeyCode::Char('H') | KeyCode::Char('h'))
     };
 }
