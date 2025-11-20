@@ -47,6 +47,9 @@ impl Mode {
                 ("Esc | Ctrl+C", "Cancel"),
             ],
             Mode::EditMutipleDate => vec![
+                ("Tab", "Switch area"),
+                ("← →", "Navigate fields"),
+                ("↑ ↓", "Adjust value"),
                 ("Enter", "Save"),
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Cancel"),
@@ -89,6 +92,21 @@ pub enum FocusedEditSingleCommitArea {
 impl Default for FocusedEditSingleCommitArea {
     fn default() -> Self {
         FocusedEditSingleCommitArea::MessageInput
+    }
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum FocusedEditDateArea {
+    YearInput,
+    MonthInput,
+    DayInput,
+    HourInput,
+    MinuteInput,
+    SecondInput,
+}
+impl Default for FocusedEditDateArea {
+    fn default() -> Self {
+        FocusedEditDateArea::YearInput
     }
 }
 

@@ -59,7 +59,7 @@ pub async fn get_commits() -> Result<Vec<CommitDetail>, Error> {
 
     let mut commits = Vec::new();
     let mut seen_oids = HashSet::new();
-    
+
     for oid_result in revwalk {
         let oid = oid_result
             .map_err(|e| Error::GitError(format!("Failed to get OID from revwalk: {}", e)))?;
@@ -76,9 +76,8 @@ pub async fn get_commits() -> Result<Vec<CommitDetail>, Error> {
 
         let commit_detail = CommitDetail {
             id: oid.to_string(),
-            date: DateTime::<Utc>::from_timestamp(seconds, 0).ok_or_else(|| {
-                Error::GitError(format!("Invalid timestamp for commit {}", oid))
-            })?,
+            date: DateTime::<Utc>::from_timestamp(seconds, 0)
+                .ok_or_else(|| Error::GitError(format!("Invalid timestamp for commit {}", oid)))?,
             message: commit
                 .message()
                 .unwrap_or("<no message>")

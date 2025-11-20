@@ -7,7 +7,7 @@ use crate::{
     CANCEL_KEY_CODES, HELP_KEY_CODES, OK_KEY_CODES, SELECT_ALL_KEY_CODES,
     error::Error,
     git,
-    ui::types::{FocusedArea, FocusedEditMessageArea, FocusedEditSingleCommitArea},
+    ui::types::{FocusedArea, FocusedEditDateArea, FocusedEditMessageArea, FocusedEditSingleCommitArea},
 };
 
 #[derive(Debug, Default)]
@@ -79,6 +79,16 @@ pub struct App {
     pub single_commit_time_input: String,
     /// Cursor position in single commit time input.
     pub single_commit_time_cursor: usize,
+
+    /// Currently focused area in EditMultipleDate mode.
+    pub focused_edit_date_area: FocusedEditDateArea,
+    /// Date adjustment values.
+    pub date_adjustment_year: i32,
+    pub date_adjustment_month: i32,
+    pub date_adjustment_day: i32,
+    pub date_adjustment_hour: i32,
+    pub date_adjustment_minute: i32,
+    pub date_adjustment_second: i32,
 }
 
 impl App {
@@ -178,6 +188,15 @@ impl App {
                                 self.focused_edit_message_area = FocusedEditMessageArea::default();
                             }
                         }
+                        Mode::EditMutipleDate => {
+                            if let Err(e) = self.apply_multiple_date_changes().await {
+                                self.set_alert_popup(format!("Failed to apply changes: {}", e));
+                            } else {
+                                self.mode = Mode::ViewCommits;
+                                self.focused_area = FocusedArea::ControlArea;
+                                self.focused_edit_date_area = FocusedEditDateArea::default();
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -236,7 +255,17 @@ impl App {
                                 FocusedEditSingleCommitArea::default();
                         }
                         1 => self.mode = Mode::EditMultipleMessage,
-                        2 => self.mode = Mode::EditMutipleDate,
+                        2 => {
+                            self.mode = Mode::EditMutipleDate;
+                            // Initialize date adjustment values to 0
+                            self.date_adjustment_year = 0;
+                            self.date_adjustment_month = 0;
+                            self.date_adjustment_day = 0;
+                            self.date_adjustment_hour = 0;
+                            self.date_adjustment_minute = 0;
+                            self.date_adjustment_second = 0;
+                            self.focused_edit_date_area = FocusedEditDateArea::default();
+                        }
                         _ => {}
                     }
                     self.clear_edit_mode_select_popup();
@@ -296,6 +325,18 @@ impl App {
                                 FocusedEditSingleCommitArea::DateInput
                             }
                         };
+                } else if self.mode == Mode::EditMutipleDate
+                    && self.focused_area == FocusedArea::ControlArea
+                {
+                    // Increase value in EditMultipleDate control area
+                    match self.focused_edit_date_area {
+                        FocusedEditDateArea::YearInput => self.date_adjustment_year += 1,
+                        FocusedEditDateArea::MonthInput => self.date_adjustment_month += 1,
+                        FocusedEditDateArea::DayInput => self.date_adjustment_day += 1,
+                        FocusedEditDateArea::HourInput => self.date_adjustment_hour += 1,
+                        FocusedEditDateArea::MinuteInput => self.date_adjustment_minute += 1,
+                        FocusedEditDateArea::SecondInput => self.date_adjustment_second += 1,
+                    }
                 } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
@@ -340,6 +381,18 @@ impl App {
                                 FocusedEditSingleCommitArea::MessageInput
                             }
                         };
+                } else if self.mode == Mode::EditMutipleDate
+                    && self.focused_area == FocusedArea::ControlArea
+                {
+                    // Decrease value in EditMultipleDate control area
+                    match self.focused_edit_date_area {
+                        FocusedEditDateArea::YearInput => self.date_adjustment_year -= 1,
+                        FocusedEditDateArea::MonthInput => self.date_adjustment_month -= 1,
+                        FocusedEditDateArea::DayInput => self.date_adjustment_day -= 1,
+                        FocusedEditDateArea::HourInput => self.date_adjustment_hour -= 1,
+                        FocusedEditDateArea::MinuteInput => self.date_adjustment_minute -= 1,
+                        FocusedEditDateArea::SecondInput => self.date_adjustment_second -= 1,
+                    }
                 } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
@@ -370,7 +423,19 @@ impl App {
                 }
             }
             (_, KeyCode::Left) => {
-                if self.mode == Mode::EditSingleCommit {
+                if self.mode == Mode::EditMutipleDate
+                    && self.focused_area == FocusedArea::ControlArea
+                {
+                    // Navigate to previous field in EditMultipleDate
+                    self.focused_edit_date_area = match self.focused_edit_date_area {
+                        FocusedEditDateArea::YearInput => FocusedEditDateArea::SecondInput,
+                        FocusedEditDateArea::MonthInput => FocusedEditDateArea::YearInput,
+                        FocusedEditDateArea::DayInput => FocusedEditDateArea::MonthInput,
+                        FocusedEditDateArea::HourInput => FocusedEditDateArea::DayInput,
+                        FocusedEditDateArea::MinuteInput => FocusedEditDateArea::HourInput,
+                        FocusedEditDateArea::SecondInput => FocusedEditDateArea::MinuteInput,
+                    };
+                } else if self.mode == Mode::EditSingleCommit {
                     match self.focused_edit_single_commit_area {
                         FocusedEditSingleCommitArea::MessageInput => {
                             if self.single_commit_message_cursor > 0 {
@@ -407,7 +472,19 @@ impl App {
                 }
             }
             (_, KeyCode::Right) => {
-                if self.mode == Mode::EditSingleCommit {
+                if self.mode == Mode::EditMutipleDate
+                    && self.focused_area == FocusedArea::ControlArea
+                {
+                    // Navigate to next field in EditMultipleDate
+                    self.focused_edit_date_area = match self.focused_edit_date_area {
+                        FocusedEditDateArea::YearInput => FocusedEditDateArea::MonthInput,
+                        FocusedEditDateArea::MonthInput => FocusedEditDateArea::DayInput,
+                        FocusedEditDateArea::DayInput => FocusedEditDateArea::HourInput,
+                        FocusedEditDateArea::HourInput => FocusedEditDateArea::MinuteInput,
+                        FocusedEditDateArea::MinuteInput => FocusedEditDateArea::SecondInput,
+                        FocusedEditDateArea::SecondInput => FocusedEditDateArea::YearInput,
+                    };
+                } else if self.mode == Mode::EditSingleCommit {
                     match self.focused_edit_single_commit_area {
                         FocusedEditSingleCommitArea::MessageInput => {
                             let char_len = Self::char_count(&self.single_commit_message_input);
@@ -734,9 +811,7 @@ impl App {
                     }
                     Mode::EditSingleCommit => {
                         // Show confirm popup
-                        self.set_confirm_popup(
-                            "Apply changes to the selected commit?".to_string(),
-                        );
+                        self.set_confirm_popup("Apply changes to the selected commit?".to_string());
                     }
                     Mode::EditMultipleMessage => {
                         // Show confirm popup
@@ -750,8 +825,17 @@ impl App {
                             ));
                         }
                     }
-                    _ => {
-                        self.mode = Mode::ViewCommits;
+                    Mode::EditMutipleDate => {
+                        // Show confirm popup
+                        let selected_count = self.count_selected_commits();
+                        if selected_count == 0 {
+                            self.set_alert_popup("No commits selected.".to_string());
+                        } else {
+                            self.set_confirm_popup(format!(
+                                "Apply date adjustment to {} commit(s)?",
+                                selected_count
+                            ));
+                        }
                     }
                 }
             }
@@ -927,14 +1011,18 @@ impl App {
     /// Apply changes to a single selected commit
     async fn apply_single_commit_changes(&mut self) -> Result<(), Error> {
         // Parse date and time
-        let date_str = format!("{} {}", self.single_commit_date_input, self.single_commit_time_input);
+        let date_str = format!(
+            "{} {}",
+            self.single_commit_date_input, self.single_commit_time_input
+        );
         let parsed_date = chrono::NaiveDateTime::parse_from_str(&date_str, "%Y-%m-%d %H:%M:%S")
             .map_err(|e| Error::GitError(format!("Invalid date/time format: {}", e)))?;
-        let date_time = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(parsed_date, chrono::Utc);
+        let date_time =
+            chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(parsed_date, chrono::Utc);
 
         // Get the currently selected commit
         let commit = &self.commit_items[self.graph_area_scroll].commit;
-        
+
         // Create edit with new message and date
         let edits = vec![(
             commit.id.clone(),
@@ -959,6 +1047,70 @@ impl App {
                 if new_message != item.commit.message {
                     edits.push((item.commit.id.clone(), Some(new_message), None));
                 }
+            }
+        }
+
+        if !edits.is_empty() {
+            git::edit_commits_batch(edits).await?;
+            self.load_commits().await?;
+        }
+
+        Ok(())
+    }
+
+    /// Apply date adjustments to all selected commits
+    async fn apply_multiple_date_changes(&mut self) -> Result<(), Error> {
+        use chrono::Datelike;
+        
+        // Collect all edits to apply in batch
+        let mut edits = Vec::new();
+
+        for item in &self.commit_items {
+            if item.selected {
+                // Apply date adjustments
+                let mut new_date = item.commit.date;
+                
+                // Add years
+                if self.date_adjustment_year != 0 {
+                    new_date = new_date
+                        .with_year(new_date.year() + self.date_adjustment_year)
+                        .ok_or_else(|| Error::GitError("Invalid year adjustment".to_string()))?;
+                }
+                
+                // Add months
+                if self.date_adjustment_month != 0 {
+                    let total_months = new_date.month() as i32 + self.date_adjustment_month;
+                    let year_offset = (total_months - 1) / 12;
+                    let new_month = ((total_months - 1) % 12 + 1) as u32;
+                    
+                    new_date = new_date
+                        .with_year(new_date.year() + year_offset)
+                        .ok_or_else(|| Error::GitError("Invalid year adjustment".to_string()))?
+                        .with_month(new_month)
+                        .ok_or_else(|| Error::GitError("Invalid month adjustment".to_string()))?;
+                }
+                
+                // Add days
+                if self.date_adjustment_day != 0 {
+                    new_date = new_date + chrono::Duration::days(self.date_adjustment_day as i64);
+                }
+                
+                // Add hours
+                if self.date_adjustment_hour != 0 {
+                    new_date = new_date + chrono::Duration::hours(self.date_adjustment_hour as i64);
+                }
+                
+                // Add minutes
+                if self.date_adjustment_minute != 0 {
+                    new_date = new_date + chrono::Duration::minutes(self.date_adjustment_minute as i64);
+                }
+                
+                // Add seconds
+                if self.date_adjustment_second != 0 {
+                    new_date = new_date + chrono::Duration::seconds(self.date_adjustment_second as i64);
+                }
+
+                edits.push((item.commit.id.clone(), None, Some(new_date)));
             }
         }
 
