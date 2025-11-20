@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use git2::{Commit, Oid, Repository, Signature};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tokio::sync::Mutex;
 
 use crate::error::Error;
@@ -39,7 +39,7 @@ pub async fn get_commits() -> Result<Vec<CommitDetail>, Error> {
         .revwalk()
         .map_err(|e| Error::GitError(format!("Failed to create revwalk: {}", e)))?;
     revwalk
-        .set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::REVERSE)
+        .set_sorting(git2::Sort::TOPOLOGICAL)
         .map_err(|e| Error::GitError(format!("Failed to set revwalk sorting: {}", e)))?;
 
     // Get all local branches
@@ -57,12 +57,14 @@ pub async fn get_commits() -> Result<Vec<CommitDetail>, Error> {
         }
     }
 
-    let mut commits_map: HashMap<Oid, CommitDetail> = HashMap::new();
+    let mut commits = Vec::new();
+    let mut seen_oids = HashSet::new();
+    
     for oid_result in revwalk {
         let oid = oid_result
             .map_err(|e| Error::GitError(format!("Failed to get OID from revwalk: {}", e)))?;
 
-        if commits_map.contains_key(&oid) {
+        if seen_oids.contains(&oid) {
             continue; // Remove duplicates
         }
 
@@ -72,25 +74,23 @@ pub async fn get_commits() -> Result<Vec<CommitDetail>, Error> {
 
         let seconds = commit.time().seconds();
 
-        commits_map.insert(
-            oid,
-            CommitDetail {
-                id: oid.to_string(),
-                date: DateTime::<Utc>::from_timestamp(seconds, 0).ok_or_else(|| {
-                    Error::GitError(format!("Invalid timestamp for commit {}", oid))
-                })?,
-                message: commit
-                    .message()
-                    .unwrap_or("<no message>")
-                    .trim_end_matches('\n')
-                    .to_string(),
-            },
-        );
+        let commit_detail = CommitDetail {
+            id: oid.to_string(),
+            date: DateTime::<Utc>::from_timestamp(seconds, 0).ok_or_else(|| {
+                Error::GitError(format!("Invalid timestamp for commit {}", oid))
+            })?,
+            message: commit
+                .message()
+                .unwrap_or("<no message>")
+                .trim_end_matches('\n')
+                .to_string(),
+        };
+
+        seen_oids.insert(oid);
+        commits.push(commit_detail);
     }
 
-    // Re-sort commits by date
-    let mut commits: Vec<CommitDetail> = commits_map.into_values().collect();
-    commits.sort_by_key(|c| c.date);
+    commits.reverse();
 
     Ok(commits)
 }
