@@ -7,7 +7,7 @@ use crate::{
     CANCEL_KEY_CODES, HELP_KEY_CODES, OK_KEY_CODES, SELECT_ALL_KEY_CODES,
     error::Error,
     git,
-    ui::types::{FocusedArea, FocusedEditMessageArea},
+    ui::types::{FocusedArea, FocusedEditMessageArea, FocusedEditSingleCommitArea},
 };
 
 #[derive(Debug, Default)]
@@ -64,6 +64,21 @@ pub struct App {
 
     /// Show help popup.
     pub show_help_popup: bool,
+
+    /// Currently focused area in EditSingleCommit mode.
+    pub focused_edit_single_commit_area: FocusedEditSingleCommitArea,
+    /// Single commit message input.
+    pub single_commit_message_input: String,
+    /// Cursor position in single commit message input.
+    pub single_commit_message_cursor: usize,
+    /// Single commit date input (format: YYYY-MM-DD).
+    pub single_commit_date_input: String,
+    /// Cursor position in single commit date input.
+    pub single_commit_date_cursor: usize,
+    /// Single commit time input (format: HH:MM:SS).
+    pub single_commit_time_input: String,
+    /// Cursor position in single commit time input.
+    pub single_commit_time_cursor: usize,
 }
 
 impl App {
@@ -145,14 +160,25 @@ impl App {
                 OK_KEY_CODES!() => {
                     self.clear_confirm_popup();
 
-                    if self.mode == Mode::EditMultipleMessage {
-                        if let Err(e) = self.apply_message_changes().await {
-                            self.set_alert_popup(format!("Failed to apply changes: {}", e));
-                        } else {
-                            self.mode = Mode::ViewCommits;
-                            self.focused_area = FocusedArea::ControlArea;
-                            self.focused_edit_message_area = FocusedEditMessageArea::default();
+                    match self.mode {
+                        Mode::EditSingleCommit => {
+                            if let Err(e) = self.apply_single_commit_changes().await {
+                                self.set_alert_popup(format!("Failed to apply changes: {}", e));
+                            } else {
+                                self.mode = Mode::ViewCommits;
+                                self.focused_area = FocusedArea::ControlArea;
+                            }
                         }
+                        Mode::EditMultipleMessage => {
+                            if let Err(e) = self.apply_multiple_message_changes().await {
+                                self.set_alert_popup(format!("Failed to apply changes: {}", e));
+                            } else {
+                                self.mode = Mode::ViewCommits;
+                                self.focused_area = FocusedArea::ControlArea;
+                                self.focused_edit_message_area = FocusedEditMessageArea::default();
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 CANCEL_KEY_CODES!() => {
@@ -191,7 +217,24 @@ impl App {
                 }
                 OK_KEY_CODES!() => {
                     match self.edit_mode_select_popup_cursor {
-                        0 => self.mode = Mode::EditSingleCommit,
+                        0 => {
+                            self.mode = Mode::EditSingleCommit;
+                            // Initialize single commit edit fields with current commit data
+                            let commit = &self.commit_items[self.graph_area_scroll].commit;
+                            self.single_commit_message_input = commit.message.clone();
+                            self.single_commit_message_cursor =
+                                self.single_commit_message_input.chars().count();
+                            self.single_commit_date_input =
+                                commit.date.format("%Y-%m-%d").to_string();
+                            self.single_commit_date_cursor =
+                                self.single_commit_date_input.chars().count();
+                            self.single_commit_time_input =
+                                commit.date.format("%H:%M:%S").to_string();
+                            self.single_commit_time_cursor =
+                                self.single_commit_time_input.chars().count();
+                            self.focused_edit_single_commit_area =
+                                FocusedEditSingleCommitArea::default();
+                        }
                         1 => self.mode = Mode::EditMultipleMessage,
                         2 => self.mode = Mode::EditMutipleDate,
                         _ => {}
@@ -239,7 +282,21 @@ impl App {
                 };
             }
             (_, KeyCode::Up) => {
-                if self.mode == Mode::EditMultipleMessage
+                if self.mode == Mode::EditSingleCommit {
+                    // Navigate within EditSingleCommit area
+                    self.focused_edit_single_commit_area =
+                        match self.focused_edit_single_commit_area {
+                            FocusedEditSingleCommitArea::MessageInput => {
+                                FocusedEditSingleCommitArea::TimeInput
+                            }
+                            FocusedEditSingleCommitArea::DateInput => {
+                                FocusedEditSingleCommitArea::MessageInput
+                            }
+                            FocusedEditSingleCommitArea::TimeInput => {
+                                FocusedEditSingleCommitArea::DateInput
+                            }
+                        };
+                } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     // Navigate within EditMessage control area
@@ -269,7 +326,21 @@ impl App {
                 }
             }
             (_, KeyCode::Down) => {
-                if self.mode == Mode::EditMultipleMessage
+                if self.mode == Mode::EditSingleCommit {
+                    // Navigate within EditSingleCommit area
+                    self.focused_edit_single_commit_area =
+                        match self.focused_edit_single_commit_area {
+                            FocusedEditSingleCommitArea::MessageInput => {
+                                FocusedEditSingleCommitArea::DateInput
+                            }
+                            FocusedEditSingleCommitArea::DateInput => {
+                                FocusedEditSingleCommitArea::TimeInput
+                            }
+                            FocusedEditSingleCommitArea::TimeInput => {
+                                FocusedEditSingleCommitArea::MessageInput
+                            }
+                        };
+                } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     // Navigate within EditMessage control area
@@ -299,7 +370,25 @@ impl App {
                 }
             }
             (_, KeyCode::Left) => {
-                if self.mode == Mode::EditMultipleMessage
+                if self.mode == Mode::EditSingleCommit {
+                    match self.focused_edit_single_commit_area {
+                        FocusedEditSingleCommitArea::MessageInput => {
+                            if self.single_commit_message_cursor > 0 {
+                                self.single_commit_message_cursor -= 1;
+                            }
+                        }
+                        FocusedEditSingleCommitArea::DateInput => {
+                            if self.single_commit_date_cursor > 0 {
+                                self.single_commit_date_cursor -= 1;
+                            }
+                        }
+                        FocusedEditSingleCommitArea::TimeInput => {
+                            if self.single_commit_time_cursor > 0 {
+                                self.single_commit_time_cursor -= 1;
+                            }
+                        }
+                    }
+                } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     match self.focused_edit_message_area {
@@ -318,7 +407,28 @@ impl App {
                 }
             }
             (_, KeyCode::Right) => {
-                if self.mode == Mode::EditMultipleMessage
+                if self.mode == Mode::EditSingleCommit {
+                    match self.focused_edit_single_commit_area {
+                        FocusedEditSingleCommitArea::MessageInput => {
+                            let char_len = Self::char_count(&self.single_commit_message_input);
+                            if self.single_commit_message_cursor < char_len {
+                                self.single_commit_message_cursor += 1;
+                            }
+                        }
+                        FocusedEditSingleCommitArea::DateInput => {
+                            let char_len = Self::char_count(&self.single_commit_date_input);
+                            if self.single_commit_date_cursor < char_len {
+                                self.single_commit_date_cursor += 1;
+                            }
+                        }
+                        FocusedEditSingleCommitArea::TimeInput => {
+                            let char_len = Self::char_count(&self.single_commit_time_input);
+                            if self.single_commit_time_cursor < char_len {
+                                self.single_commit_time_cursor += 1;
+                            }
+                        }
+                    }
+                } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     match self.focused_edit_message_area {
@@ -339,7 +449,19 @@ impl App {
                 }
             }
             (_, KeyCode::Home) => {
-                if self.mode == Mode::EditMultipleMessage
+                if self.mode == Mode::EditSingleCommit {
+                    match self.focused_edit_single_commit_area {
+                        FocusedEditSingleCommitArea::MessageInput => {
+                            self.single_commit_message_cursor = 0;
+                        }
+                        FocusedEditSingleCommitArea::DateInput => {
+                            self.single_commit_date_cursor = 0;
+                        }
+                        FocusedEditSingleCommitArea::TimeInput => {
+                            self.single_commit_time_cursor = 0;
+                        }
+                    }
+                } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     match self.focused_edit_message_area {
@@ -354,7 +476,22 @@ impl App {
                 }
             }
             (_, KeyCode::End) => {
-                if self.mode == Mode::EditMultipleMessage
+                if self.mode == Mode::EditSingleCommit {
+                    match self.focused_edit_single_commit_area {
+                        FocusedEditSingleCommitArea::MessageInput => {
+                            self.single_commit_message_cursor =
+                                Self::char_count(&self.single_commit_message_input);
+                        }
+                        FocusedEditSingleCommitArea::DateInput => {
+                            self.single_commit_date_cursor =
+                                Self::char_count(&self.single_commit_date_input);
+                        }
+                        FocusedEditSingleCommitArea::TimeInput => {
+                            self.single_commit_time_cursor =
+                                Self::char_count(&self.single_commit_time_input);
+                        }
+                    }
+                } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     match self.focused_edit_message_area {
@@ -409,7 +546,34 @@ impl App {
                 }
             }
             (_, KeyCode::Char(c)) => {
-                if self.mode == Mode::EditMultipleMessage
+                if self.mode == Mode::EditSingleCommit {
+                    match self.focused_edit_single_commit_area {
+                        FocusedEditSingleCommitArea::MessageInput => {
+                            let byte_idx = Self::char_to_byte_index(
+                                &self.single_commit_message_input,
+                                self.single_commit_message_cursor,
+                            );
+                            self.single_commit_message_input.insert(byte_idx, c);
+                            self.single_commit_message_cursor += 1;
+                        }
+                        FocusedEditSingleCommitArea::DateInput => {
+                            let byte_idx = Self::char_to_byte_index(
+                                &self.single_commit_date_input,
+                                self.single_commit_date_cursor,
+                            );
+                            self.single_commit_date_input.insert(byte_idx, c);
+                            self.single_commit_date_cursor += 1;
+                        }
+                        FocusedEditSingleCommitArea::TimeInput => {
+                            let byte_idx = Self::char_to_byte_index(
+                                &self.single_commit_time_input,
+                                self.single_commit_time_cursor,
+                            );
+                            self.single_commit_time_input.insert(byte_idx, c);
+                            self.single_commit_time_cursor += 1;
+                        }
+                    }
+                } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     match self.focused_edit_message_area {
@@ -434,7 +598,40 @@ impl App {
                 }
             }
             (_, KeyCode::Backspace) => {
-                if self.mode == Mode::EditMultipleMessage
+                if self.mode == Mode::EditSingleCommit {
+                    match self.focused_edit_single_commit_area {
+                        FocusedEditSingleCommitArea::MessageInput => {
+                            if self.single_commit_message_cursor > 0 {
+                                self.single_commit_message_cursor -= 1;
+                                let byte_idx = Self::char_to_byte_index(
+                                    &self.single_commit_message_input,
+                                    self.single_commit_message_cursor,
+                                );
+                                self.single_commit_message_input.remove(byte_idx);
+                            }
+                        }
+                        FocusedEditSingleCommitArea::DateInput => {
+                            if self.single_commit_date_cursor > 0 {
+                                self.single_commit_date_cursor -= 1;
+                                let byte_idx = Self::char_to_byte_index(
+                                    &self.single_commit_date_input,
+                                    self.single_commit_date_cursor,
+                                );
+                                self.single_commit_date_input.remove(byte_idx);
+                            }
+                        }
+                        FocusedEditSingleCommitArea::TimeInput => {
+                            if self.single_commit_time_cursor > 0 {
+                                self.single_commit_time_cursor -= 1;
+                                let byte_idx = Self::char_to_byte_index(
+                                    &self.single_commit_time_input,
+                                    self.single_commit_time_cursor,
+                                );
+                                self.single_commit_time_input.remove(byte_idx);
+                            }
+                        }
+                    }
+                } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     match self.focused_edit_message_area {
@@ -463,7 +660,40 @@ impl App {
                 }
             }
             (_, KeyCode::Delete) => {
-                if self.mode == Mode::EditMultipleMessage
+                if self.mode == Mode::EditSingleCommit {
+                    match self.focused_edit_single_commit_area {
+                        FocusedEditSingleCommitArea::MessageInput => {
+                            let char_len = Self::char_count(&self.single_commit_message_input);
+                            if self.single_commit_message_cursor < char_len {
+                                let byte_idx = Self::char_to_byte_index(
+                                    &self.single_commit_message_input,
+                                    self.single_commit_message_cursor,
+                                );
+                                self.single_commit_message_input.remove(byte_idx);
+                            }
+                        }
+                        FocusedEditSingleCommitArea::DateInput => {
+                            let char_len = Self::char_count(&self.single_commit_date_input);
+                            if self.single_commit_date_cursor < char_len {
+                                let byte_idx = Self::char_to_byte_index(
+                                    &self.single_commit_date_input,
+                                    self.single_commit_date_cursor,
+                                );
+                                self.single_commit_date_input.remove(byte_idx);
+                            }
+                        }
+                        FocusedEditSingleCommitArea::TimeInput => {
+                            let char_len = Self::char_count(&self.single_commit_time_input);
+                            if self.single_commit_time_cursor < char_len {
+                                let byte_idx = Self::char_to_byte_index(
+                                    &self.single_commit_time_input,
+                                    self.single_commit_time_cursor,
+                                );
+                                self.single_commit_time_input.remove(byte_idx);
+                            }
+                        }
+                    }
+                } else if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     match self.focused_edit_message_area {
@@ -501,6 +731,12 @@ impl App {
                             return;
                         }
                         self.set_edit_mode_select_popup();
+                    }
+                    Mode::EditSingleCommit => {
+                        // Show confirm popup
+                        self.set_confirm_popup(
+                            "Apply changes to the selected commit?".to_string(),
+                        );
                     }
                     Mode::EditMultipleMessage => {
                         // Show confirm popup
@@ -688,7 +924,32 @@ impl App {
             .count()
     }
 
-    async fn apply_message_changes(&mut self) -> Result<(), Error> {
+    /// Apply changes to a single selected commit
+    async fn apply_single_commit_changes(&mut self) -> Result<(), Error> {
+        // Parse date and time
+        let date_str = format!("{} {}", self.single_commit_date_input, self.single_commit_time_input);
+        let parsed_date = chrono::NaiveDateTime::parse_from_str(&date_str, "%Y-%m-%d %H:%M:%S")
+            .map_err(|e| Error::GitError(format!("Invalid date/time format: {}", e)))?;
+        let date_time = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(parsed_date, chrono::Utc);
+
+        // Get the currently selected commit
+        let commit = &self.commit_items[self.graph_area_scroll].commit;
+        
+        // Create edit with new message and date
+        let edits = vec![(
+            commit.id.clone(),
+            Some(self.single_commit_message_input.clone()),
+            Some(date_time),
+        )];
+
+        git::edit_commits_batch(edits).await?;
+        self.load_commits().await?;
+
+        Ok(())
+    }
+
+    /// Apply message changes to all selected commits
+    async fn apply_multiple_message_changes(&mut self) -> Result<(), Error> {
         // Collect all edits to apply in batch
         let mut edits = Vec::new();
 

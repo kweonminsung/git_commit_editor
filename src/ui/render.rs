@@ -11,7 +11,7 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation},
 };
 
-use crate::ui::types::{FocusedArea, FocusedEditMessageArea};
+use crate::ui::types::{FocusedArea, FocusedEditMessageArea, FocusedEditSingleCommitArea};
 
 use super::{App, Mode};
 
@@ -43,7 +43,6 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
 
     let [graph_area, graph_info_area, control_area, footer_area] = vertical.areas(frame.area());
 
-    render_graph_area(app, frame, graph_area);
     match app.mode {
         Mode::ViewCommits => {
             render_graph_area(app, frame, graph_area);
@@ -53,7 +52,9 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
             render_graph_with_diff(app, frame, graph_area);
             render_control_area(app, frame, control_area);
         }
-        _ => {}
+        Mode::EditSingleCommit => {
+            render_edit_single_commit_area(app, frame, graph_area);
+        }
     }
     render_footer_area(app, frame, footer_area);
 
@@ -461,7 +462,100 @@ fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(Line::from(footer_text).centered(), area);
 }
 
-fn render_edit_single_commit() {}
+fn render_edit_single_commit_area(app: &App, frame: &mut Frame, area: Rect) {
+    let commit = &app.commit_items[app.graph_area_scroll].commit;
+
+    let vertical = Layout::vertical([Length(3), Length(3), Length(3), Fill(1)]);
+    let [info_area, message_area, date_time_area, _] = vertical.areas(area);
+
+    // Render commit info
+    let commit_info = format!(
+        "Editing Commit: ({}) {}",
+        commit.id.chars().take(8).collect::<String>(),
+        commit.date.format("%b %d %Y %H:%M:%S"),
+    );
+    let info_paragraph = Paragraph::new(vec![Line::from(""), Line::from(commit_info).centered()])
+        .block(Block::new().borders(Borders::NONE));
+    frame.render_widget(info_paragraph, info_area);
+
+    // Render message input
+    let message_focused =
+        app.focused_edit_single_commit_area == FocusedEditSingleCommitArea::MessageInput;
+    let message_text_with_cursor = if message_focused {
+        let mut text = app.single_commit_message_input.clone();
+        let byte_idx = char_to_byte_index(&text, app.single_commit_message_cursor);
+        text.insert(byte_idx, '│');
+        text
+    } else {
+        app.single_commit_message_input.clone()
+    };
+
+    let message_paragraph = Paragraph::new(message_text_with_cursor.as_str()).block(
+        Block::new()
+            .borders(Borders::ALL)
+            .title(" Commit Message ")
+            .title_alignment(Alignment::Center)
+            .border_style(if message_focused {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            }),
+    );
+    frame.render_widget(message_paragraph, message_area);
+
+    let horizontal = Layout::horizontal([Ratio(1, 2); 2]);
+    let [date_input_area, time_input_area] = horizontal.areas(date_time_area);
+
+    // Render date input
+    let date_focused =
+        app.focused_edit_single_commit_area == FocusedEditSingleCommitArea::DateInput;
+    let date_text_with_cursor = if date_focused {
+        let mut text = app.single_commit_date_input.clone();
+        let byte_idx = char_to_byte_index(&text, app.single_commit_date_cursor);
+        text.insert(byte_idx, '│');
+        text
+    } else {
+        app.single_commit_date_input.clone()
+    };
+
+    let date_paragraph = Paragraph::new(date_text_with_cursor.as_str()).block(
+        Block::new()
+            .borders(Borders::ALL)
+            .title(" Date (YYYY-MM-DD) ")
+            .title_alignment(Alignment::Center)
+            .border_style(if date_focused {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            }),
+    );
+    frame.render_widget(date_paragraph, date_input_area);
+
+    // Render time input
+    let time_focused =
+        app.focused_edit_single_commit_area == FocusedEditSingleCommitArea::TimeInput;
+    let time_text_with_cursor = if time_focused {
+        let mut text = app.single_commit_time_input.clone();
+        let byte_idx = char_to_byte_index(&text, app.single_commit_time_cursor);
+        text.insert(byte_idx, '│');
+        text
+    } else {
+        app.single_commit_time_input.clone()
+    };
+
+    let time_paragraph = Paragraph::new(time_text_with_cursor.as_str()).block(
+        Block::new()
+            .borders(Borders::ALL)
+            .title(" Time (HH:MM:SS) ")
+            .title_alignment(Alignment::Center)
+            .border_style(if time_focused {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            }),
+    );
+    frame.render_widget(time_paragraph, time_input_area);
+}
 
 fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_cnt: usize) {
     frame.render_widget(Clear, frame.area());

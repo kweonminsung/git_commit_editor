@@ -79,7 +79,11 @@ pub async fn get_commits() -> Result<Vec<CommitDetail>, Error> {
                 date: DateTime::<Utc>::from_timestamp(seconds, 0).ok_or_else(|| {
                     Error::GitError(format!("Invalid timestamp for commit {}", oid))
                 })?,
-                message: commit.message().unwrap_or("<no message>").to_string(),
+                message: commit
+                    .message()
+                    .unwrap_or("<no message>")
+                    .trim_end_matches('\n')
+                    .to_string(),
             },
         );
     }
@@ -225,9 +229,16 @@ pub async fn edit_commits_batch(
         };
 
         // Create new message if provided
-        let new_message = message_opt
-            .as_deref()
-            .unwrap_or(commit.message().unwrap_or(""));
+        let new_message = if let Some(msg) = message_opt.as_deref() {
+            // Add newline at the end when saving
+            if msg.ends_with('\n') {
+                msg.to_string()
+            } else {
+                format!("{}\n", msg)
+            }
+        } else {
+            commit.message().unwrap_or("").to_string()
+        };
 
         // Get original commit tree
         let tree = commit
@@ -240,7 +251,7 @@ pub async fn edit_commits_batch(
                 None, // Do not update HEAD now
                 &new_author,
                 &new_committer,
-                new_message,
+                &new_message,
                 &tree,
                 &parent_refs, // Retain merge history here
             )

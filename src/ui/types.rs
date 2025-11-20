@@ -80,6 +80,18 @@ impl Default for FocusedEditMessageArea {
     }
 }
 
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum FocusedEditSingleCommitArea {
+    MessageInput,
+    DateInput,
+    TimeInput,
+}
+impl Default for FocusedEditSingleCommitArea {
+    fn default() -> Self {
+        FocusedEditSingleCommitArea::MessageInput
+    }
+}
+
 #[derive(Debug)]
 pub struct CommitItem {
     pub selected: bool,
