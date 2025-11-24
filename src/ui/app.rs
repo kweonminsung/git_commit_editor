@@ -554,7 +554,12 @@ impl App {
                 }
             }
             (_, KeyCode::Home) => {
-                if self.mode == Mode::EditSingleCommit {
+                if self.mode == Mode::ViewCommits {
+                    self.graph_area_vertical_scroll = 0;
+                    self.graph_area_vertical_scroll_state = self
+                        .graph_area_vertical_scroll_state
+                        .position(self.graph_area_vertical_scroll);
+                } else if self.mode == Mode::EditSingleCommit {
                     match self.focused_edit_single_commit_area {
                         FocusedEditSingleCommitArea::MessageInput => {
                             self.single_commit_message_cursor = 0;
@@ -566,22 +571,32 @@ impl App {
                             self.single_commit_time_cursor = 0;
                         }
                     }
-                } else if self.mode == Mode::EditMultipleMessage
-                    && self.focused_area == FocusedArea::ControlArea
-                {
-                    match self.focused_edit_message_area {
-                        FocusedEditMessageArea::BeforeInput => {
-                            self.before_input_cursor = 0;
+                } else if self.mode == Mode::EditMultipleMessage {
+                    if self.focused_area == FocusedArea::ControlArea {
+                        match self.focused_edit_message_area {
+                            FocusedEditMessageArea::BeforeInput => {
+                                self.before_input_cursor = 0;
+                            }
+                            FocusedEditMessageArea::AfterInput => {
+                                self.after_input_cursor = 0;
+                            }
+                            _ => {}
                         }
-                        FocusedEditMessageArea::AfterInput => {
-                            self.after_input_cursor = 0;
-                        }
-                        _ => {}
+                    } else {
+                        self.graph_area_vertical_scroll = 0;
+                        self.graph_area_vertical_scroll_state = self
+                            .graph_area_vertical_scroll_state
+                            .position(self.graph_area_vertical_scroll);
                     }
                 }
             }
             (_, KeyCode::End) => {
-                if self.mode == Mode::EditSingleCommit {
+                if self.mode == Mode::ViewCommits {
+                    self.graph_area_vertical_scroll = self.commit_items_cnt.saturating_sub(1);
+                    self.graph_area_vertical_scroll_state = self
+                        .graph_area_vertical_scroll_state
+                        .position(self.graph_area_vertical_scroll);
+                } else if self.mode == Mode::EditSingleCommit {
                     match self.focused_edit_single_commit_area {
                         FocusedEditSingleCommitArea::MessageInput => {
                             self.single_commit_message_cursor =
@@ -596,19 +611,24 @@ impl App {
                                 Self::char_count(&self.single_commit_time_input);
                         }
                     }
-                } else if self.mode == Mode::EditMultipleMessage
-                    && self.focused_area == FocusedArea::ControlArea
-                {
-                    match self.focused_edit_message_area {
-                        FocusedEditMessageArea::BeforeInput => {
-                            self.before_input_cursor =
-                                Self::char_count(&self.commit_msg_before_input);
+                } else if self.mode == Mode::EditMultipleMessage {
+                    if self.focused_area == FocusedArea::ControlArea {
+                        match self.focused_edit_message_area {
+                            FocusedEditMessageArea::BeforeInput => {
+                                self.before_input_cursor =
+                                    Self::char_count(&self.commit_msg_before_input);
+                            }
+                            FocusedEditMessageArea::AfterInput => {
+                                self.after_input_cursor =
+                                    Self::char_count(&self.commit_msg_after_input);
+                            }
+                            _ => {}
                         }
-                        FocusedEditMessageArea::AfterInput => {
-                            self.after_input_cursor =
-                                Self::char_count(&self.commit_msg_after_input);
-                        }
-                        _ => {}
+                    } else {
+                        self.graph_area_vertical_scroll = self.commit_items_cnt.saturating_sub(1);
+                        self.graph_area_vertical_scroll_state = self
+                            .graph_area_vertical_scroll_state
+                            .position(self.graph_area_vertical_scroll);
                     }
                 }
             }

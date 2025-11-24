@@ -893,7 +893,7 @@ fn render_help_popup(app: &App, frame: &mut Frame) {
 
     // Calculate popup height based on key bindings count
     let popup_height = (key_bindings.len() as u16) + 6; // title + padding + bindings + footer
-    let popup_area = popup_area(frame.area(), 45, popup_height);
+    let popup_area = popup_area(frame.area(), 50, popup_height);
 
     // Create help content
     let mut lines = vec![

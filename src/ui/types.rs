@@ -25,7 +25,7 @@ impl Mode {
     pub fn get_key_bindings(&self) -> Vec<(&str, &str)> {
         match self {
             Mode::ViewCommits => vec![
-                ("↑ ↓", "Move"),
+                ("↑ ↓ ← →", "Navigate"),
                 ("Space", "Select"),
                 ("Enter", "Edit"),
                 ("Ctrl+a", "Select All"),
@@ -40,7 +40,7 @@ impl Mode {
             Mode::EditMultipleMessage => vec![
                 ("Tab", "Switch area"),
                 ("↑ ↓", "Navigate"),
-                ("← →", "Move cursor/ Navigate"),
+                ("← →", "Move cursor / Navigate"),
                 ("Space", "Toggle"),
                 ("Enter", "Save"),
                 ("Ctrl+h", "Show keys"),
@@ -48,7 +48,7 @@ impl Mode {
             ],
             Mode::EditMutipleDate => vec![
                 ("Tab", "Switch area"),
-                ("↑ ↓", "Adjust value /Navigate"),
+                ("↑ ↓", "Adjust value / Navigate"),
                 ("← →", "Move cursor / Navigate"),
                 ("Enter", "Save"),
                 ("Ctrl+h", "Show keys"),
