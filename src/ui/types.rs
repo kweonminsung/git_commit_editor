@@ -40,7 +40,7 @@ impl Mode {
             Mode::EditMultipleMessage => vec![
                 ("Tab", "Switch area"),
                 ("↑ ↓", "Navigate"),
-                ("← →", "Move cursor"),
+                ("← →", "Move cursor/ Navigate"),
                 ("Space", "Toggle"),
                 ("Enter", "Save"),
                 ("Ctrl+h", "Show keys"),
@@ -48,8 +48,8 @@ impl Mode {
             ],
             Mode::EditMutipleDate => vec![
                 ("Tab", "Switch area"),
-                ("← →", "Navigate fields"),
-                ("↑ ↓", "Adjust value"),
+                ("↑ ↓", "Adjust value /Navigate"),
+                ("← →", "Move cursor / Navigate"),
                 ("Enter", "Save"),
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Cancel"),

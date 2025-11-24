@@ -1,3 +1,4 @@
+use chrono::Datelike;
 use ratatui::{
     Frame,
     layout::{
@@ -10,9 +11,10 @@ use ratatui::{
     text::Line,
     widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation},
 };
-use chrono::Datelike;
 
-use crate::ui::types::{FocusedArea, FocusedEditDateArea, FocusedEditMessageArea, FocusedEditSingleCommitArea};
+use crate::ui::types::{
+    FocusedArea, FocusedEditDateArea, FocusedEditMessageArea, FocusedEditSingleCommitArea,
+};
 
 use super::{App, Mode};
 
@@ -83,24 +85,52 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
 fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
     let visible_cnt = area.height.saturating_sub(2) as usize;
     let start = app
-        .graph_area_scroll
+        .graph_area_vertical_scroll
         .min(app.commit_items_cnt.saturating_sub(visible_cnt));
     let end = (start + visible_cnt).min(app.commit_items_cnt);
     let visible_commits = &app.commit_items[start..end];
 
-    let items: Vec<ListItem> = visible_commits
+    // Calculate max content width
+    let max_content_width = visible_commits
         .iter()
-        .enumerate()
-        .map(|(i, item)| {
-            let index = start + i;
+        .map(|item| {
             let text = format!(
                 " ({}) {} | {}",
                 item.commit.id.chars().take(8).collect::<String>(),
                 item.commit.date.format("%b %d %Y %H:%M:%S"),
                 item.commit.message
             );
+            text.chars().count()
+        })
+        .max()
+        .unwrap_or(0);
 
-            if index == app.graph_area_scroll {
+    let viewport_width = area.width.saturating_sub(4) as usize; // Subtract borders
+    let max_horizontal_scroll = max_content_width.saturating_sub(viewport_width);
+
+    // Clamp horizontal scroll
+    app.graph_area_horizontal_scroll = app.graph_area_horizontal_scroll.min(max_horizontal_scroll);
+
+    let items: Vec<ListItem> = visible_commits
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let index = start + i;
+            let full_text = format!(
+                " ({}) {} | {}",
+                item.commit.id.chars().take(8).collect::<String>(),
+                item.commit.date.format("%b %d %Y %H:%M:%S"),
+                item.commit.message
+            );
+
+            // Apply horizontal scroll offset
+            let text: String = full_text
+                .chars()
+                .skip(app.graph_area_horizontal_scroll)
+                .take(viewport_width)
+                .collect();
+
+            if index == app.graph_area_vertical_scroll {
                 ListItem::new(
                     Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
                 )
@@ -123,11 +153,17 @@ fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
             .title_alignment(Alignment::Center),
     );
 
-    app.graph_area_scroll_state = app
-        .graph_area_scroll_state
+    app.graph_area_vertical_scroll_state = app
+        .graph_area_vertical_scroll_state
         .content_length(app.commit_items_cnt)
         .viewport_content_length(visible_cnt)
-        .position(app.graph_area_scroll);
+        .position(app.graph_area_vertical_scroll);
+
+    app.graph_area_horizontal_scroll_state = app
+        .graph_area_horizontal_scroll_state
+        .content_length(max_content_width)
+        .viewport_content_length(viewport_width)
+        .position(app.graph_area_horizontal_scroll);
 
     frame.render_widget(list, area);
     frame.render_stateful_widget(
@@ -137,31 +173,73 @@ fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
             .track_symbol(None)
             .end_symbol(None),
         area,
-        &mut app.graph_area_scroll_state,
+        &mut app.graph_area_vertical_scroll_state,
     );
+
+    // Render horizontal scrollbar if content is wider than viewport
+    if max_content_width > viewport_width {
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::HorizontalBottom)
+                .symbols(scrollbar::HORIZONTAL)
+                .begin_symbol(None)
+                .track_symbol(None)
+                .end_symbol(None),
+            area,
+            &mut app.graph_area_horizontal_scroll_state,
+        );
+    }
 }
 
 fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
     let visible_cnt = area.height.saturating_sub(2) as usize;
     let start = app
-        .graph_area_scroll
+        .graph_area_vertical_scroll
         .min(app.commit_items_cnt.saturating_sub(visible_cnt));
     let end = (start + visible_cnt).min(app.commit_items_cnt);
     let visible_commits = &app.commit_items[start..end];
 
-    let items: Vec<ListItem> = visible_commits
+    // Calculate max content width for both before and after
+    let max_content_width_before = visible_commits
         .iter()
-        .enumerate()
-        .map(|(i, item)| {
-            let index = start + i;
+        .map(|item| {
             let text = format!(
                 " ({}) {} | {}",
                 item.commit.id.chars().take(8).collect::<String>(),
                 item.commit.date.format("%b %d %Y %H:%M:%S"),
                 item.commit.message
             );
+            text.chars().count()
+        })
+        .max()
+        .unwrap_or(0);
 
-            if app.focused_area == FocusedArea::GraphArea && index == app.graph_area_scroll {
+    let viewport_width = (area.width / 2).saturating_sub(4) as usize; // Half width minus borders
+    let max_horizontal_scroll = max_content_width_before.saturating_sub(viewport_width);
+
+    // Clamp horizontal scroll
+    app.graph_area_horizontal_scroll = app.graph_area_horizontal_scroll.min(max_horizontal_scroll);
+
+    let items: Vec<ListItem> = visible_commits
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let index = start + i;
+            let full_text = format!(
+                " ({}) {} | {}",
+                item.commit.id.chars().take(8).collect::<String>(),
+                item.commit.date.format("%b %d %Y %H:%M:%S"),
+                item.commit.message
+            );
+
+            // Apply horizontal scroll offset
+            let text: String = full_text
+                .chars()
+                .skip(app.graph_area_horizontal_scroll)
+                .take(viewport_width)
+                .collect();
+
+            if app.focused_area == FocusedArea::GraphArea && index == app.graph_area_vertical_scroll
+            {
                 ListItem::new(
                     Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
                 )
@@ -206,28 +284,29 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
                         + chrono::Duration::hours(app.date_adjustment_hour as i64)
                         + chrono::Duration::minutes(app.date_adjustment_minute as i64)
                         + chrono::Duration::seconds(app.date_adjustment_second as i64);
-                    
+
                     // Apply year and month adjustments separately
-                    let adjusted_date = if app.date_adjustment_year != 0 || app.date_adjustment_month != 0 {
-                        let year = adjusted_date.year() + app.date_adjustment_year;
-                        let month = adjusted_date.month() as i32 + app.date_adjustment_month;
-                        
-                        let (final_year, final_month) = if month <= 0 {
-                            (year + (month - 12) / 12, ((month - 1) % 12 + 12) % 12 + 1)
-                        } else if month > 12 {
-                            (year + (month - 1) / 12, ((month - 1) % 12) + 1)
+                    let adjusted_date =
+                        if app.date_adjustment_year != 0 || app.date_adjustment_month != 0 {
+                            let year = adjusted_date.year() + app.date_adjustment_year;
+                            let month = adjusted_date.month() as i32 + app.date_adjustment_month;
+
+                            let (final_year, final_month) = if month <= 0 {
+                                (year + (month - 12) / 12, ((month - 1) % 12 + 12) % 12 + 1)
+                            } else if month > 12 {
+                                (year + (month - 1) / 12, ((month - 1) % 12) + 1)
+                            } else {
+                                (year, month)
+                            };
+
+                            adjusted_date
+                                .with_year(final_year)
+                                .and_then(|d| d.with_month(final_month as u32))
+                                .unwrap_or(adjusted_date)
                         } else {
-                            (year, month)
+                            adjusted_date
                         };
-                        
-                        adjusted_date
-                            .with_year(final_year)
-                            .and_then(|d| d.with_month(final_month as u32))
-                            .unwrap_or(adjusted_date)
-                    } else {
-                        adjusted_date
-                    };
-                    
+
                     let date_changed = adjusted_date != item.commit.date;
                     (adjusted_date, item.commit.message.clone(), date_changed)
                 } else {
@@ -240,13 +319,21 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
                 (item.commit.date, item.commit.message.clone(), false)
             };
 
-            let text = format!(
+            let full_text = format!(
                 " {} | {}",
                 filtered_date.format("%b %d %Y %H:%M:%S"),
                 filtered_message
             );
 
-            if app.focused_area == FocusedArea::GraphArea && index == app.graph_area_scroll {
+            // Apply horizontal scroll offset
+            let text: String = full_text
+                .chars()
+                .skip(app.graph_area_horizontal_scroll)
+                .take(viewport_width)
+                .collect();
+
+            if app.focused_area == FocusedArea::GraphArea && index == app.graph_area_vertical_scroll
+            {
                 ListItem::new(
                     Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
                 )
@@ -277,11 +364,17 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
     let horizontal = Layout::horizontal([Ratio(1, 2); 2]);
     let [origin_area, result_area] = horizontal.areas(area);
 
-    app.graph_area_scroll_state = app
-        .graph_area_scroll_state
+    app.graph_area_vertical_scroll_state = app
+        .graph_area_vertical_scroll_state
         .content_length(app.commit_items_cnt)
         .viewport_content_length(visible_cnt)
-        .position(app.graph_area_scroll);
+        .position(app.graph_area_vertical_scroll);
+
+    app.graph_area_horizontal_scroll_state = app
+        .graph_area_horizontal_scroll_state
+        .content_length(max_content_width_before)
+        .viewport_content_length(viewport_width)
+        .position(app.graph_area_horizontal_scroll);
 
     // Render original graph area
     frame.render_widget(list_origin, origin_area);
@@ -292,8 +385,21 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
             .track_symbol(None)
             .end_symbol(None),
         origin_area,
-        &mut app.graph_area_scroll_state,
+        &mut app.graph_area_vertical_scroll_state,
     );
+
+    // Render horizontal scrollbar for before panel if content is wider than viewport
+    if max_content_width_before > viewport_width {
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::HorizontalBottom)
+                .symbols(scrollbar::HORIZONTAL)
+                .begin_symbol(None)
+                .track_symbol(None)
+                .end_symbol(None),
+            origin_area,
+            &mut app.graph_area_horizontal_scroll_state,
+        );
+    }
 
     // Render result graph area
     frame.render_widget(list_result, result_area);
@@ -507,35 +613,40 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
                 Constraint::Length(12),
                 Constraint::Fill(1),
             ]);
-            let [_, year_area, month_area, day_area, hour_area, minute_area, second_area, _] =
-                horizontal.areas(input_row);
+            let [
+                _,
+                year_area,
+                month_area,
+                day_area,
+                hour_area,
+                minute_area,
+                second_area,
+                _,
+            ] = horizontal.areas(input_row);
 
             // Helper function to render adjustment field
-            let render_field = |frame: &mut Frame,
-                                area: Rect,
-                                label: &str,
-                                value: i32,
-                                is_focused: bool| {
-                let value_text = if value >= 0 {
-                    format!("+{}", value)
-                } else {
-                    value.to_string()
+            let render_field =
+                |frame: &mut Frame, area: Rect, label: &str, value: i32, is_focused: bool| {
+                    let value_text = if value >= 0 {
+                        format!("+{}", value)
+                    } else {
+                        value.to_string()
+                    };
+                    let widget = Paragraph::new(value_text)
+                        .alignment(Alignment::Center)
+                        .block(
+                            Block::new()
+                                .borders(Borders::ALL)
+                                .title(label)
+                                .title_alignment(Alignment::Center)
+                                .border_style(if is_focused {
+                                    Style::default().fg(Color::Yellow)
+                                } else {
+                                    Style::default()
+                                }),
+                        );
+                    frame.render_widget(widget, area);
                 };
-                let widget = Paragraph::new(value_text)
-                    .alignment(Alignment::Center)
-                    .block(
-                        Block::new()
-                            .borders(Borders::ALL)
-                            .title(label)
-                            .title_alignment(Alignment::Center)
-                            .border_style(if is_focused {
-                                Style::default().fg(Color::Yellow)
-                            } else {
-                                Style::default()
-                            }),
-                    );
-                frame.render_widget(widget, area);
-            };
 
             render_field(
                 frame,
@@ -588,7 +699,8 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
         }
         _ => {}
     }
-}fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
+}
+fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
     let mode_name = app.mode.display_name();
     let footer_text = format!("{} Mode | Ctrl+h to show keys", mode_name);
 
@@ -596,7 +708,7 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
 }
 
 fn render_edit_single_commit_area(app: &App, frame: &mut Frame, area: Rect) {
-    let commit = &app.commit_items[app.graph_area_scroll].commit;
+    let commit = &app.commit_items[app.graph_area_vertical_scroll].commit;
 
     let vertical = Layout::vertical([Length(3), Length(3), Length(3), Fill(1)]);
     let [info_area, message_area, date_time_area, _] = vertical.areas(area);

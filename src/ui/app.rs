@@ -7,7 +7,9 @@ use crate::{
     CANCEL_KEY_CODES, HELP_KEY_CODES, OK_KEY_CODES, SELECT_ALL_KEY_CODES,
     error::Error,
     git,
-    ui::types::{FocusedArea, FocusedEditDateArea, FocusedEditMessageArea, FocusedEditSingleCommitArea},
+    ui::types::{
+        FocusedArea, FocusedEditDateArea, FocusedEditMessageArea, FocusedEditSingleCommitArea,
+    },
 };
 
 #[derive(Debug, Default)]
@@ -23,10 +25,14 @@ pub struct App {
     pub focused_area: FocusedArea,
     /// Currently focused control in control area (for EditMessage mode).
     pub focused_edit_message_area: FocusedEditMessageArea,
-    /// Scroll state for the graph area.
-    pub graph_area_scroll_state: ratatui::widgets::ScrollbarState,
-    /// Scroll position for the graph area.
-    pub graph_area_scroll: usize,
+    /// Vertical scroll state for the graph area.
+    pub graph_area_vertical_scroll_state: ratatui::widgets::ScrollbarState,
+    /// Vertical scroll position for the graph area.
+    pub graph_area_vertical_scroll: usize,
+    /// Horizontal scroll state for the graph area.
+    pub graph_area_horizontal_scroll_state: ratatui::widgets::ScrollbarState,
+    /// Horizontal scroll position for the graph area.
+    pub graph_area_horizontal_scroll: usize,
     /// List of commit items.
     pub commit_items: Vec<CommitItem>,
     /// Total count of commit items.
@@ -120,7 +126,8 @@ impl App {
             .collect();
 
         self.commit_items_cnt = self.commit_items.len();
-        self.graph_area_scroll = self.commit_items_cnt.saturating_sub(1);
+        self.graph_area_vertical_scroll = self.commit_items_cnt.saturating_sub(1);
+        self.graph_area_horizontal_scroll = 0;
         Ok(())
     }
 
@@ -239,7 +246,7 @@ impl App {
                         0 => {
                             self.mode = Mode::EditSingleCommit;
                             // Initialize single commit edit fields with current commit data
-                            let commit = &self.commit_items[self.graph_area_scroll].commit;
+                            let commit = &self.commit_items[self.graph_area_vertical_scroll].commit;
                             self.single_commit_message_input = commit.message.clone();
                             self.single_commit_message_cursor =
                                 self.single_commit_message_input.chars().count();
@@ -358,12 +365,12 @@ impl App {
                     };
                 } else if (self.mode == Mode::ViewCommits
                     || self.focused_area == FocusedArea::GraphArea)
-                    && self.graph_area_scroll > 0
+                    && self.graph_area_vertical_scroll > 0
                 {
-                    self.graph_area_scroll -= 1;
-                    self.graph_area_scroll_state = self
-                        .graph_area_scroll_state
-                        .position(self.graph_area_scroll);
+                    self.graph_area_vertical_scroll -= 1;
+                    self.graph_area_vertical_scroll_state = self
+                        .graph_area_vertical_scroll_state
+                        .position(self.graph_area_vertical_scroll);
                 }
             }
             (_, KeyCode::Down) => {
@@ -414,16 +421,27 @@ impl App {
                     };
                 } else if (self.mode == Mode::ViewCommits
                     || self.focused_area == FocusedArea::GraphArea)
-                    && self.graph_area_scroll + 1 < self.commit_items_cnt
+                    && self.graph_area_vertical_scroll + 1 < self.commit_items_cnt
                 {
-                    self.graph_area_scroll += 1;
-                    self.graph_area_scroll_state = self
-                        .graph_area_scroll_state
-                        .position(self.graph_area_scroll);
+                    self.graph_area_vertical_scroll += 1;
+                    self.graph_area_vertical_scroll_state = self
+                        .graph_area_vertical_scroll_state
+                        .position(self.graph_area_vertical_scroll);
                 }
             }
             (_, KeyCode::Left) => {
-                if self.mode == Mode::EditMutipleDate
+                if self.graph_area_horizontal_scroll > 0
+                    && (self.mode == Mode::ViewCommits
+                        || ((self.mode == Mode::EditMultipleMessage
+                            || self.mode == Mode::EditMutipleDate)
+                            && self.focused_area == FocusedArea::GraphArea))
+                {
+                    // Horizontal scroll in ViewCommits mode or Edit modes when GraphArea is focused
+                    self.graph_area_horizontal_scroll -= 1;
+                    self.graph_area_horizontal_scroll_state = self
+                        .graph_area_horizontal_scroll_state
+                        .position(self.graph_area_horizontal_scroll);
+                } else if self.mode == Mode::EditMutipleDate
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     // Navigate to previous field in EditMultipleDate
@@ -472,7 +490,17 @@ impl App {
                 }
             }
             (_, KeyCode::Right) => {
-                if self.mode == Mode::EditMutipleDate
+                if self.mode == Mode::ViewCommits
+                    || ((self.mode == Mode::EditMultipleMessage
+                        || self.mode == Mode::EditMutipleDate)
+                        && self.focused_area == FocusedArea::GraphArea)
+                {
+                    // Horizontal scroll in ViewCommits mode or Edit modes when GraphArea is focused
+                    self.graph_area_horizontal_scroll += 1;
+                    self.graph_area_horizontal_scroll_state = self
+                        .graph_area_horizontal_scroll_state
+                        .position(self.graph_area_horizontal_scroll);
+                } else if self.mode == Mode::EditMutipleDate
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     // Navigate to next field in EditMultipleDate
@@ -617,7 +645,7 @@ impl App {
                         }
                     }
                 } else if self.mode == Mode::ViewCommits {
-                    if let Some(item) = self.commit_items.get_mut(self.graph_area_scroll) {
+                    if let Some(item) = self.commit_items.get_mut(self.graph_area_vertical_scroll) {
                         item.selected = !item.selected;
                     }
                 }
@@ -1021,7 +1049,7 @@ impl App {
             chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(parsed_date, chrono::Utc);
 
         // Get the currently selected commit
-        let commit = &self.commit_items[self.graph_area_scroll].commit;
+        let commit = &self.commit_items[self.graph_area_vertical_scroll].commit;
 
         // Create edit with new message and date
         let edits = vec![(
@@ -1061,7 +1089,7 @@ impl App {
     /// Apply date adjustments to all selected commits
     async fn apply_multiple_date_changes(&mut self) -> Result<(), Error> {
         use chrono::Datelike;
-        
+
         // Collect all edits to apply in batch
         let mut edits = Vec::new();
 
@@ -1069,45 +1097,47 @@ impl App {
             if item.selected {
                 // Apply date adjustments
                 let mut new_date = item.commit.date;
-                
+
                 // Add years
                 if self.date_adjustment_year != 0 {
                     new_date = new_date
                         .with_year(new_date.year() + self.date_adjustment_year)
                         .ok_or_else(|| Error::GitError("Invalid year adjustment".to_string()))?;
                 }
-                
+
                 // Add months
                 if self.date_adjustment_month != 0 {
                     let total_months = new_date.month() as i32 + self.date_adjustment_month;
                     let year_offset = (total_months - 1) / 12;
                     let new_month = ((total_months - 1) % 12 + 1) as u32;
-                    
+
                     new_date = new_date
                         .with_year(new_date.year() + year_offset)
                         .ok_or_else(|| Error::GitError("Invalid year adjustment".to_string()))?
                         .with_month(new_month)
                         .ok_or_else(|| Error::GitError("Invalid month adjustment".to_string()))?;
                 }
-                
+
                 // Add days
                 if self.date_adjustment_day != 0 {
                     new_date = new_date + chrono::Duration::days(self.date_adjustment_day as i64);
                 }
-                
+
                 // Add hours
                 if self.date_adjustment_hour != 0 {
                     new_date = new_date + chrono::Duration::hours(self.date_adjustment_hour as i64);
                 }
-                
+
                 // Add minutes
                 if self.date_adjustment_minute != 0 {
-                    new_date = new_date + chrono::Duration::minutes(self.date_adjustment_minute as i64);
+                    new_date =
+                        new_date + chrono::Duration::minutes(self.date_adjustment_minute as i64);
                 }
-                
+
                 // Add seconds
                 if self.date_adjustment_second != 0 {
-                    new_date = new_date + chrono::Duration::seconds(self.date_adjustment_second as i64);
+                    new_date =
+                        new_date + chrono::Duration::seconds(self.date_adjustment_second as i64);
                 }
 
                 edits.push((item.commit.id.clone(), None, Some(new_date)));
