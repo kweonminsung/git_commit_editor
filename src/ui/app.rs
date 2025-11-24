@@ -2,7 +2,7 @@ use crossterm::event::{EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use futures::{FutureExt, StreamExt};
 use ratatui::DefaultTerminal;
 
-use super::{CommitItem, Mode, render};
+use super::{CommitItem, Mode, components};
 use crate::{
     CANCEL_KEY_CODES, HELP_KEY_CODES, OK_KEY_CODES, SELECT_ALL_KEY_CODES,
     error::Error,
@@ -138,7 +138,7 @@ impl App {
 
         while self.running {
             terminal
-                .draw(|frame| render::draw(&mut self, frame))
+                .draw(|frame| components::draw(&mut self, frame))
                 .map_err(|e| Error::UIDrawError(format!("Failed to draw UI: {}", e)))?;
             self.handle_crossterm_events().await?;
         }
