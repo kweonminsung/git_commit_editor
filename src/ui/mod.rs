@@ -1,5 +1,5 @@
 mod app;
-mod render;
+mod components;
 mod types;
 
 use crate::error::Error;

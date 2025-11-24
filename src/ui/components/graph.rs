@@ -4,29 +4,21 @@ use ratatui::{
     layout::{
         Alignment,
         Constraint::{self, Fill, Length, Ratio},
-        Flex, Layout, Rect,
+        Layout, Rect,
     },
     style::{Color, Style},
     symbols::scrollbar,
     text::Line,
-    widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation},
+    widgets::{Block, Borders, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation},
 };
 
-use crate::ui::types::{
-    FocusedArea, FocusedEditDateArea, FocusedEditMessageArea, FocusedEditSingleCommitArea,
+use crate::ui::{
+    types::{FocusedArea, FocusedEditDateArea, FocusedEditMessageArea, FocusedEditSingleCommitArea},
+    App, Mode,
 };
+use super::util::char_to_byte_index;
 
-use super::{App, Mode};
-
-/// Convert character index to byte index for UTF-8 strings
-fn char_to_byte_index(s: &str, char_idx: usize) -> usize {
-    s.char_indices()
-        .nth(char_idx)
-        .map(|(byte_idx, _)| byte_idx)
-        .unwrap_or(s.len())
-}
-
-pub fn draw(app: &mut App, frame: &mut Frame) {
+pub fn render_frame(app: &mut App, frame: &mut Frame) {
     let selected_commit_cnt = app.count_selected_commits();
 
     let vertical = Layout::vertical([
@@ -60,26 +52,6 @@ pub fn draw(app: &mut App, frame: &mut Frame) {
         }
     }
     render_footer_area(app, frame, footer_area);
-
-    // Edit mode select popup
-    if app.show_edit_mode_select_popup {
-        render_edit_mode_select_popup(app, frame, selected_commit_cnt);
-    }
-
-    // Alert popup
-    if app.show_alert_popup {
-        render_alert_popup(app, frame);
-    }
-
-    // Confirm popup
-    if app.show_confirm_popup {
-        render_confirm_popup(app, frame);
-    }
-
-    // Help popup
-    if app.show_help_popup {
-        render_help_popup(app, frame);
-    }
 }
 
 fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
@@ -433,273 +405,269 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
 
     match app.mode {
         Mode::EditMultipleMessage => {
-            let vertical = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]);
-            let [checkboxes_area, input_area] = vertical.areas(inner_area);
-
-            // Render checkboxes area
-            let horizontal = Layout::horizontal([
-                Constraint::Fill(1),
-                Constraint::Length(12),
-                Constraint::Length(5),
-                Constraint::Length(20),
-                Constraint::Length(5),
-                Constraint::Length(15),
-                Constraint::Length(5),
-                Constraint::Fill(1),
-            ]);
-            let [
-                _,
-                use_regex_label_area,
-                use_regex_checkbox_area,
-                search_all_matches_label_area,
-                search_all_matches_checkbox_area,
-                case_sensitive_label_area,
-                case_sensitive_checkbox_area,
-                _,
-            ] = horizontal.areas(checkboxes_area);
-
-            // Use Regex checkbox
-            let use_regex_focused = app.focused_area == FocusedArea::ControlArea
-                && app.focused_edit_message_area == FocusedEditMessageArea::UseRegexCheckbox;
-            let use_regex_label = Paragraph::new(Line::from("Use Regex "))
-                .alignment(Alignment::Right)
-                .style(if use_regex_focused {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                });
-            frame.render_widget(use_regex_label, use_regex_label_area);
-
-            let use_regex_checkbox_text = if app.use_regex_filter { "[x]" } else { "[ ]" };
-            let use_regex_checkbox = Paragraph::new(Line::from(use_regex_checkbox_text))
-                .alignment(Alignment::Left)
-                .style(if use_regex_focused {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                });
-            frame.render_widget(use_regex_checkbox, use_regex_checkbox_area);
-
-            // Search All Matches checkbox
-            let search_all_matches_focused = app.focused_area == FocusedArea::ControlArea
-                && app.focused_edit_message_area
-                    == FocusedEditMessageArea::SearchAllMatchesCheckbox;
-            let search_all_matches_label = Paragraph::new(Line::from("Search All Matches "))
-                .alignment(Alignment::Right)
-                .style(if search_all_matches_focused {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                });
-            frame.render_widget(search_all_matches_label, search_all_matches_label_area);
-
-            let search_all_matches_checkbox_text =
-                if app.search_all_matches { "[x]" } else { "[ ]" };
-            let search_all_matches_checkbox =
-                Paragraph::new(Line::from(search_all_matches_checkbox_text))
-                    .alignment(Alignment::Left)
-                    .style(if search_all_matches_focused {
-                        Style::default().fg(Color::Yellow)
-                    } else {
-                        Style::default()
-                    });
-            frame.render_widget(
-                search_all_matches_checkbox,
-                search_all_matches_checkbox_area,
-            );
-
-            // Case Sensitive checkbox
-            let case_sensitive_focused = app.focused_area == FocusedArea::ControlArea
-                && app.focused_edit_message_area == FocusedEditMessageArea::CaseSensitiveCheckbox;
-            let case_sensitive_label = Paragraph::new(Line::from("Case Sensitive "))
-                .alignment(Alignment::Right)
-                .style(if case_sensitive_focused {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                });
-            frame.render_widget(case_sensitive_label, case_sensitive_label_area);
-
-            let case_sensitive_checkbox_text = if app.case_sensitive_filter {
-                "[x]"
-            } else {
-                "[ ]"
-            };
-            let case_sensitive_checkbox = Paragraph::new(Line::from(case_sensitive_checkbox_text))
-                .alignment(Alignment::Left)
-                .style(if case_sensitive_focused {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                });
-            frame.render_widget(case_sensitive_checkbox, case_sensitive_checkbox_area);
-
-            // Render commit message input area
-            let horizontal = Layout::horizontal([Ratio(1, 2); 2]);
-            let [before_input_area, after_input_area] = horizontal.areas(input_area);
-
-            let before_focused = app.focused_area == FocusedArea::ControlArea
-                && app.focused_edit_message_area == FocusedEditMessageArea::BeforeInput;
-
-            // Add cursor to before input
-            let before_text_with_cursor = if before_focused {
-                let mut text = app.commit_msg_before_input.clone();
-                let byte_idx = char_to_byte_index(&text, app.before_input_cursor);
-                text.insert(byte_idx, '│');
-                text
-            } else {
-                app.commit_msg_before_input.clone()
-            };
-
-            let before_input = Paragraph::new(before_text_with_cursor.as_str()).block(
-                Block::new()
-                    .borders(Borders::ALL)
-                    .title(" Filter by ")
-                    .title_alignment(Alignment::Center)
-                    .border_style(if before_focused {
-                        Style::default().fg(Color::Yellow)
-                    } else {
-                        Style::default()
-                    }),
-            );
-            frame.render_widget(before_input, before_input_area);
-
-            let after_focused = app.focused_area == FocusedArea::ControlArea
-                && app.focused_edit_message_area == FocusedEditMessageArea::AfterInput;
-
-            // Add cursor to after input
-            let after_text_with_cursor = if after_focused {
-                let mut text = app.commit_msg_after_input.clone();
-                let byte_idx = char_to_byte_index(&text, app.after_input_cursor);
-                text.insert(byte_idx, '│');
-                text
-            } else {
-                app.commit_msg_after_input.clone()
-            };
-
-            let after_input = Paragraph::new(after_text_with_cursor.as_str()).block(
-                Block::new()
-                    .borders(Borders::ALL)
-                    .title(" Replaced By ")
-                    .title_alignment(Alignment::Center)
-                    .border_style(if after_focused {
-                        Style::default().fg(Color::Yellow)
-                    } else {
-                        Style::default()
-                    }),
-            );
-            frame.render_widget(after_input, after_input_area);
+            render_edit_multiple_message_control(app, frame, inner_area);
         }
         Mode::EditMutipleDate => {
-            let vertical = Layout::vertical([
-                Constraint::Length(1),
-                Constraint::Length(1),
-                Constraint::Length(3),
-            ]);
-            let [title_area, _, input_row] = vertical.areas(inner_area);
-
-            // Title
-            let title = Paragraph::new("Adjust Date/Time for Selected Commits")
-                .alignment(Alignment::Center);
-            frame.render_widget(title, title_area);
-
-            let horizontal = Layout::horizontal([
-                Constraint::Fill(1),
-                Constraint::Length(12),
-                Constraint::Length(12),
-                Constraint::Length(12),
-                Constraint::Length(12),
-                Constraint::Length(12),
-                Constraint::Length(12),
-                Constraint::Fill(1),
-            ]);
-            let [
-                _,
-                year_area,
-                month_area,
-                day_area,
-                hour_area,
-                minute_area,
-                second_area,
-                _,
-            ] = horizontal.areas(input_row);
-
-            // Helper function to render adjustment field
-            let render_field =
-                |frame: &mut Frame, area: Rect, label: &str, value: i32, is_focused: bool| {
-                    let value_text = if value >= 0 {
-                        format!("+{}", value)
-                    } else {
-                        value.to_string()
-                    };
-                    let widget = Paragraph::new(value_text)
-                        .alignment(Alignment::Center)
-                        .block(
-                            Block::new()
-                                .borders(Borders::ALL)
-                                .title(label)
-                                .title_alignment(Alignment::Center)
-                                .border_style(if is_focused {
-                                    Style::default().fg(Color::Yellow)
-                                } else {
-                                    Style::default()
-                                }),
-                        );
-                    frame.render_widget(widget, area);
-                };
-
-            render_field(
-                frame,
-                year_area,
-                "Year",
-                app.date_adjustment_year,
-                app.focused_area == FocusedArea::ControlArea
-                    && app.focused_edit_date_area == FocusedEditDateArea::YearInput,
-            );
-            render_field(
-                frame,
-                month_area,
-                "Month",
-                app.date_adjustment_month,
-                app.focused_area == FocusedArea::ControlArea
-                    && app.focused_edit_date_area == FocusedEditDateArea::MonthInput,
-            );
-            render_field(
-                frame,
-                day_area,
-                "Day",
-                app.date_adjustment_day,
-                app.focused_area == FocusedArea::ControlArea
-                    && app.focused_edit_date_area == FocusedEditDateArea::DayInput,
-            );
-            render_field(
-                frame,
-                hour_area,
-                "Hour",
-                app.date_adjustment_hour,
-                app.focused_area == FocusedArea::ControlArea
-                    && app.focused_edit_date_area == FocusedEditDateArea::HourInput,
-            );
-            render_field(
-                frame,
-                minute_area,
-                "Minute",
-                app.date_adjustment_minute,
-                app.focused_area == FocusedArea::ControlArea
-                    && app.focused_edit_date_area == FocusedEditDateArea::MinuteInput,
-            );
-            render_field(
-                frame,
-                second_area,
-                "Second",
-                app.date_adjustment_second,
-                app.focused_area == FocusedArea::ControlArea
-                    && app.focused_edit_date_area == FocusedEditDateArea::SecondInput,
-            );
+            render_edit_multiple_date_control(app, frame, inner_area);
         }
         _ => {}
     }
 }
+
+fn render_edit_multiple_message_control(app: &App, frame: &mut Frame, area: Rect) {
+    let vertical = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]);
+    let [checkboxes_area, input_area] = vertical.areas(area);
+
+    // Render checkboxes area
+    let horizontal = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(12),
+        Constraint::Length(5),
+        Constraint::Length(20),
+        Constraint::Length(5),
+        Constraint::Length(15),
+        Constraint::Length(5),
+        Constraint::Fill(1),
+    ]);
+    let [
+        _,
+        use_regex_label_area,
+        use_regex_checkbox_area,
+        search_all_matches_label_area,
+        search_all_matches_checkbox_area,
+        case_sensitive_label_area,
+        case_sensitive_checkbox_area,
+        _,
+    ] = horizontal.areas(checkboxes_area);
+
+    // Use Regex checkbox
+    let use_regex_focused = app.focused_area == FocusedArea::ControlArea
+        && app.focused_edit_message_area == FocusedEditMessageArea::UseRegexCheckbox;
+    let use_regex_label = Paragraph::new(Line::from("Use Regex "))
+        .alignment(Alignment::Right)
+        .style(if use_regex_focused {
+            Style::default().fg(Color::Yellow)
+        } else {
+            Style::default()
+        });
+    frame.render_widget(use_regex_label, use_regex_label_area);
+
+    let use_regex_checkbox_text = if app.use_regex_filter { "[x]" } else { "[ ]" };
+    let use_regex_checkbox = Paragraph::new(Line::from(use_regex_checkbox_text))
+        .alignment(Alignment::Left)
+        .style(if use_regex_focused {
+            Style::default().fg(Color::Yellow)
+        } else {
+            Style::default()
+        });
+    frame.render_widget(use_regex_checkbox, use_regex_checkbox_area);
+
+    // Search All Matches checkbox
+    let search_all_matches_focused = app.focused_area == FocusedArea::ControlArea
+        && app.focused_edit_message_area == FocusedEditMessageArea::SearchAllMatchesCheckbox;
+    let search_all_matches_label = Paragraph::new(Line::from("Search All Matches "))
+        .alignment(Alignment::Right)
+        .style(if search_all_matches_focused {
+            Style::default().fg(Color::Yellow)
+        } else {
+            Style::default()
+        });
+    frame.render_widget(search_all_matches_label, search_all_matches_label_area);
+
+    let search_all_matches_checkbox_text = if app.search_all_matches { "[x]" } else { "[ ]" };
+    let search_all_matches_checkbox = Paragraph::new(Line::from(search_all_matches_checkbox_text))
+        .alignment(Alignment::Left)
+        .style(if search_all_matches_focused {
+            Style::default().fg(Color::Yellow)
+        } else {
+            Style::default()
+        });
+    frame.render_widget(
+        search_all_matches_checkbox,
+        search_all_matches_checkbox_area,
+    );
+
+    // Case Sensitive checkbox
+    let case_sensitive_focused = app.focused_area == FocusedArea::ControlArea
+        && app.focused_edit_message_area == FocusedEditMessageArea::CaseSensitiveCheckbox;
+    let case_sensitive_label = Paragraph::new(Line::from("Case Sensitive "))
+        .alignment(Alignment::Right)
+        .style(if case_sensitive_focused {
+            Style::default().fg(Color::Yellow)
+        } else {
+            Style::default()
+        });
+    frame.render_widget(case_sensitive_label, case_sensitive_label_area);
+
+    let case_sensitive_checkbox_text = if app.case_sensitive_filter {
+        "[x]"
+    } else {
+        "[ ]"
+    };
+    let case_sensitive_checkbox = Paragraph::new(Line::from(case_sensitive_checkbox_text))
+        .alignment(Alignment::Left)
+        .style(if case_sensitive_focused {
+            Style::default().fg(Color::Yellow)
+        } else {
+            Style::default()
+        });
+    frame.render_widget(case_sensitive_checkbox, case_sensitive_checkbox_area);
+
+    // Render commit message input area
+    let horizontal = Layout::horizontal([Ratio(1, 2); 2]);
+    let [before_input_area, after_input_area] = horizontal.areas(input_area);
+
+    let before_focused = app.focused_area == FocusedArea::ControlArea
+        && app.focused_edit_message_area == FocusedEditMessageArea::BeforeInput;
+
+    // Add cursor to before input
+    let before_text_with_cursor = if before_focused {
+        let mut text = app.commit_msg_before_input.clone();
+        let byte_idx = char_to_byte_index(&text, app.before_input_cursor);
+        text.insert(byte_idx, '│');
+        text
+    } else {
+        app.commit_msg_before_input.clone()
+    };
+
+    let before_input = Paragraph::new(before_text_with_cursor.as_str()).block(
+        Block::new()
+            .borders(Borders::ALL)
+            .title(" Filter by ")
+            .title_alignment(Alignment::Center)
+            .border_style(if before_focused {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            }),
+    );
+    frame.render_widget(before_input, before_input_area);
+
+    let after_focused = app.focused_area == FocusedArea::ControlArea
+        && app.focused_edit_message_area == FocusedEditMessageArea::AfterInput;
+
+    // Add cursor to after input
+    let after_text_with_cursor = if after_focused {
+        let mut text = app.commit_msg_after_input.clone();
+        let byte_idx = char_to_byte_index(&text, app.after_input_cursor);
+        text.insert(byte_idx, '│');
+        text
+    } else {
+        app.commit_msg_after_input.clone()
+    };
+
+    let after_input = Paragraph::new(after_text_with_cursor.as_str()).block(
+        Block::new()
+            .borders(Borders::ALL)
+            .title(" Replaced By ")
+            .title_alignment(Alignment::Center)
+            .border_style(if after_focused {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            }),
+    );
+    frame.render_widget(after_input, after_input_area);
+}
+
+fn render_edit_multiple_date_control(app: &App, frame: &mut Frame, area: Rect) {
+    let vertical = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(3),
+    ]);
+    let [title_area, _, input_row] = vertical.areas(area);
+
+    // Title
+    let title =
+        Paragraph::new("Adjust Date/Time for Selected Commits").alignment(Alignment::Center);
+    frame.render_widget(title, title_area);
+
+    let horizontal = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(12),
+        Constraint::Length(12),
+        Constraint::Length(12),
+        Constraint::Length(12),
+        Constraint::Length(12),
+        Constraint::Length(12),
+        Constraint::Fill(1),
+    ]);
+    let [_, year_area, month_area, day_area, hour_area, minute_area, second_area, _] =
+        horizontal.areas(input_row);
+
+    // Helper function to render adjustment field
+    let render_field =
+        |frame: &mut Frame, area: Rect, label: &str, value: i32, is_focused: bool| {
+            let value_text = if value >= 0 {
+                format!("+{}", value)
+            } else {
+                value.to_string()
+            };
+            let widget = Paragraph::new(value_text).alignment(Alignment::Center).block(
+                Block::new()
+                    .borders(Borders::ALL)
+                    .title(label)
+                    .title_alignment(Alignment::Center)
+                    .border_style(if is_focused {
+                        Style::default().fg(Color::Yellow)
+                    } else {
+                        Style::default()
+                    }),
+            );
+            frame.render_widget(widget, area);
+        };
+
+    render_field(
+        frame,
+        year_area,
+        "Year",
+        app.date_adjustment_year,
+        app.focused_area == FocusedArea::ControlArea
+            && app.focused_edit_date_area == FocusedEditDateArea::YearInput,
+    );
+    render_field(
+        frame,
+        month_area,
+        "Month",
+        app.date_adjustment_month,
+        app.focused_area == FocusedArea::ControlArea
+            && app.focused_edit_date_area == FocusedEditDateArea::MonthInput,
+    );
+    render_field(
+        frame,
+        day_area,
+        "Day",
+        app.date_adjustment_day,
+        app.focused_area == FocusedArea::ControlArea
+            && app.focused_edit_date_area == FocusedEditDateArea::DayInput,
+    );
+    render_field(
+        frame,
+        hour_area,
+        "Hour",
+        app.date_adjustment_hour,
+        app.focused_area == FocusedArea::ControlArea
+            && app.focused_edit_date_area == FocusedEditDateArea::HourInput,
+    );
+    render_field(
+        frame,
+        minute_area,
+        "Minute",
+        app.date_adjustment_minute,
+        app.focused_area == FocusedArea::ControlArea
+            && app.focused_edit_date_area == FocusedEditDateArea::MinuteInput,
+    );
+    render_field(
+        frame,
+        second_area,
+        "Second",
+        app.date_adjustment_second,
+        app.focused_area == FocusedArea::ControlArea
+            && app.focused_edit_date_area == FocusedEditDateArea::SecondInput,
+    );
+}
+
 fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
     let mode_name = app.mode.display_name();
     let footer_text = format!("{} Mode | Ctrl+h to show keys", mode_name);
@@ -800,130 +768,4 @@ fn render_edit_single_commit_area(app: &App, frame: &mut Frame, area: Rect) {
             }),
     );
     frame.render_widget(time_paragraph, time_input_area);
-}
-
-fn render_edit_mode_select_popup(app: &App, frame: &mut Frame, selected_commit_cnt: usize) {
-    frame.render_widget(Clear, frame.area());
-
-    let area = popup_area(frame.area(), 35, 8);
-    let text = Paragraph::new(vec![
-        Line::from("Edit Single Commit")
-            .centered()
-            .style(if selected_commit_cnt == 1 {
-                if app.edit_mode_select_popup_cursor == 0 {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                }
-            } else {
-                Style::default().fg(Color::DarkGray)
-            }),
-        Line::from("Edit Commit Message(Multiple)")
-            .centered()
-            .style(if app.edit_mode_select_popup_cursor == 1 {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default()
-            }),
-        Line::from("Edit Commit Date(Multiple)").centered().style(
-            if app.edit_mode_select_popup_cursor == 2 {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default()
-            },
-        ),
-        Line::from(""),
-        Line::from("Enter: Confirm").centered(),
-        Line::from("Esc: Cancel").centered(),
-    ])
-    .centered()
-    .block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(Line::from(" Select Edit Mode ").centered()),
-    );
-
-    frame.render_widget(text, area);
-}
-
-fn render_alert_popup(app: &App, frame: &mut Frame) {
-    frame.render_widget(Clear, frame.area());
-
-    let area = popup_area(frame.area(), 50, 5);
-    let text = Paragraph::new(vec![
-        Line::from(app.alert_popup_message.clone()).centered(),
-        Line::from(""),
-        Line::from("(Press any key)"),
-    ])
-    .centered()
-    .block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(Line::from(" Alert ").centered()),
-    );
-
-    frame.render_widget(text, area);
-}
-
-fn render_confirm_popup(app: &App, frame: &mut Frame) {
-    frame.render_widget(Clear, frame.area());
-
-    let area = popup_area(frame.area(), 40, 6);
-    let text = Paragraph::new(vec![
-        Line::from(app.confirm_popup_message.clone()).centered(),
-        Line::from(""),
-        Line::from("Enter: Confirm").centered(),
-        Line::from("Esc: Cancel").centered(),
-    ])
-    .centered()
-    .block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(Line::from(" Confirm ").centered())
-            .border_style(Style::default().fg(Color::Yellow)),
-    );
-
-    frame.render_widget(text, area);
-}
-
-fn render_help_popup(app: &App, frame: &mut Frame) {
-    frame.render_widget(Clear, frame.area());
-
-    let key_bindings = app.mode.get_key_bindings();
-
-    // Calculate popup height based on key bindings count
-    let popup_height = (key_bindings.len() as u16) + 6; // title + padding + bindings + footer
-    let popup_area = popup_area(frame.area(), 50, popup_height);
-
-    // Create help content
-    let mut lines = vec![
-        Line::from(format!("{} Mode - Key Bindings", app.mode.display_name())).centered(),
-        Line::from(""),
-    ];
-
-    for (key, description) in key_bindings {
-        lines.push(Line::from(format!("  {:20} {}", key, description)).style(Style::default()));
-    }
-
-    lines.push(Line::from(""));
-    lines.push(Line::from("(Press any key)").centered());
-
-    let help_text = Paragraph::new(lines).block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(" Help ")
-            .title_alignment(Alignment::Center),
-    );
-
-    frame.render_widget(help_text, popup_area);
-}
-
-pub fn popup_area(area: Rect, width: u16, height: u16) -> Rect {
-    let vertical =
-        Layout::vertical([ratatui::layout::Constraint::Length(height)]).flex(Flex::Center);
-    let horizontal =
-        Layout::horizontal([ratatui::layout::Constraint::Length(width)]).flex(Flex::Center);
-    let [area] = vertical.areas(area);
-    let [area] = horizontal.areas(area);
-    area
 }

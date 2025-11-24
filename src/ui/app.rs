@@ -2,7 +2,7 @@ use crossterm::event::{EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use futures::{FutureExt, StreamExt};
 use ratatui::DefaultTerminal;
 
-use super::{CommitItem, Mode, render};
+use super::{CommitItem, Mode, components};
 use crate::{
     CANCEL_KEY_CODES, HELP_KEY_CODES, OK_KEY_CODES, SELECT_ALL_KEY_CODES,
     error::Error,
@@ -138,7 +138,7 @@ impl App {
 
         while self.running {
             terminal
-                .draw(|frame| render::draw(&mut self, frame))
+                .draw(|frame| components::draw(&mut self, frame))
                 .map_err(|e| Error::UIDrawError(format!("Failed to draw UI: {}", e)))?;
             self.handle_crossterm_events().await?;
         }
@@ -147,16 +147,15 @@ impl App {
 
     async fn handle_crossterm_events(&mut self) -> Result<(), Error> {
         let event = self.event_stream.next().fuse().await;
-        match event {
-            Some(Ok(evt)) => match evt {
+        if let Some(Ok(evt)) = event {
+            match evt {
                 crossterm::event::Event::Key(key) if key.kind == KeyEventKind::Press => {
                     self.on_key_event(key).await;
                 }
                 crossterm::event::Event::Mouse(_) => {}
                 crossterm::event::Event::Resize(_, _) => {}
                 _ => {}
-            },
-            _ => {}
+            }
         }
         Ok(())
     }
@@ -664,10 +663,10 @@ impl App {
                             self.after_input_cursor += 1;
                         }
                     }
-                } else if self.mode == Mode::ViewCommits {
-                    if let Some(item) = self.commit_items.get_mut(self.graph_area_vertical_scroll) {
-                        item.selected = !item.selected;
-                    }
+                } else if self.mode == Mode::ViewCommits
+                    && let Some(item) = self.commit_items.get_mut(self.graph_area_vertical_scroll)
+                {
+                    item.selected = !item.selected;
                 }
             }
             (_, KeyCode::Char(c)) => {
@@ -1140,24 +1139,22 @@ impl App {
 
                 // Add days
                 if self.date_adjustment_day != 0 {
-                    new_date = new_date + chrono::Duration::days(self.date_adjustment_day as i64);
+                    new_date += chrono::Duration::days(self.date_adjustment_day as i64);
                 }
 
                 // Add hours
                 if self.date_adjustment_hour != 0 {
-                    new_date = new_date + chrono::Duration::hours(self.date_adjustment_hour as i64);
+                    new_date += chrono::Duration::hours(self.date_adjustment_hour as i64);
                 }
 
                 // Add minutes
                 if self.date_adjustment_minute != 0 {
-                    new_date =
-                        new_date + chrono::Duration::minutes(self.date_adjustment_minute as i64);
+                    new_date += chrono::Duration::minutes(self.date_adjustment_minute as i64);
                 }
 
                 // Add seconds
                 if self.date_adjustment_second != 0 {
-                    new_date =
-                        new_date + chrono::Duration::seconds(self.date_adjustment_second as i64);
+                    new_date += chrono::Duration::seconds(self.date_adjustment_second as i64);
                 }
 
                 edits.push((item.commit.id.clone(), None, Some(new_date)));
