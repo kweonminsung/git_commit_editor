@@ -1,16 +1,12 @@
 use crate::git::CommitDetail;
 
-#[derive(Debug, PartialEq, Clone, Copy)]
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
 pub enum Mode {
+    #[default]
     ViewCommits,
     EditSingleCommit,
     EditMultipleMessage,
     EditMutipleDate,
-}
-impl Default for Mode {
-    fn default() -> Self {
-        Mode::ViewCommits
-    }
 }
 impl Mode {
     pub fn display_name(&self) -> &str {
@@ -58,56 +54,43 @@ impl Mode {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[allow(clippy::enum_variant_names)]
+#[derive(Debug, PartialEq, Default)]
 pub enum FocusedArea {
     GraphArea,
+    #[default]
     ControlArea,
 }
-impl Default for FocusedArea {
-    fn default() -> Self {
-        FocusedArea::ControlArea
-    }
-}
 
-#[derive(Debug, PartialEq, Clone, Copy)]
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
 pub enum FocusedEditMessageArea {
+    #[default]
     UseRegexCheckbox,
     SearchAllMatchesCheckbox,
     CaseSensitiveCheckbox,
     BeforeInput,
     AfterInput,
 }
-impl Default for FocusedEditMessageArea {
-    fn default() -> Self {
-        FocusedEditMessageArea::UseRegexCheckbox
-    }
-}
 
-#[derive(Debug, PartialEq, Clone, Copy)]
+#[allow(clippy::enum_variant_names)]
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
 pub enum FocusedEditSingleCommitArea {
+    #[default]
     MessageInput,
     DateInput,
     TimeInput,
 }
-impl Default for FocusedEditSingleCommitArea {
-    fn default() -> Self {
-        FocusedEditSingleCommitArea::MessageInput
-    }
-}
 
-#[derive(Debug, PartialEq, Clone, Copy)]
+#[allow(clippy::enum_variant_names)]
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
 pub enum FocusedEditDateArea {
+    #[default]
     YearInput,
     MonthInput,
     DayInput,
     HourInput,
     MinuteInput,
     SecondInput,
-}
-impl Default for FocusedEditDateArea {
-    fn default() -> Self {
-        FocusedEditDateArea::YearInput
-    }
 }
 
 #[derive(Debug)]
