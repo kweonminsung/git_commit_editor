@@ -6,7 +6,7 @@ pub enum Mode {
     ViewCommits,
     EditSingleCommit,
     EditMultipleMessage,
-    EditMutipleDate,
+    EditMultipleDate,
 }
 impl Mode {
     pub fn display_name(&self) -> &str {
@@ -14,7 +14,7 @@ impl Mode {
             Mode::ViewCommits => "View",
             Mode::EditSingleCommit => "Edit Single Commit",
             Mode::EditMultipleMessage => "Edit Multiple Message",
-            Mode::EditMutipleDate => "Edit Multiple Date",
+            Mode::EditMultipleDate => "Edit Multiple Date",
         }
     }
 
@@ -42,7 +42,7 @@ impl Mode {
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Cancel"),
             ],
-            Mode::EditMutipleDate => vec![
+            Mode::EditMultipleDate => vec![
                 ("Tab", "Switch area"),
                 ("↑ ↓", "Adjust value / Navigate"),
                 ("← →", "Move cursor / Navigate"),

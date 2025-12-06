@@ -32,7 +32,7 @@ pub fn render_frame(app: &mut App, frame: &mut Frame) {
         },
         match app.mode {
             Mode::EditMultipleMessage => Length(7),
-            Mode::EditMutipleDate => Length(7),
+            Mode::EditMultipleDate => Length(7),
             Mode::EditSingleCommit | Mode::ViewCommits => Length(0),
         },
         Length(1),
@@ -45,7 +45,7 @@ pub fn render_frame(app: &mut App, frame: &mut Frame) {
             render_graph_area(app, frame, graph_area);
             render_graph_info_area(frame, graph_info_area, selected_commit_cnt);
         }
-        Mode::EditMultipleMessage | Mode::EditMutipleDate => {
+        Mode::EditMultipleMessage | Mode::EditMultipleDate => {
             render_graph_with_diff(app, frame, graph_area);
             render_control_area(app, frame, control_area);
         }
@@ -251,7 +251,7 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
             let index = start + i;
 
             let (filtered_date, filtered_message, has_changes) = if item.selected {
-                if app.mode == Mode::EditMutipleDate {
+                if app.mode == Mode::EditMultipleDate {
                     // Apply date adjustment
                     let adjusted_date = item.commit.date
                         + chrono::Duration::days(app.date_adjustment_day as i64)
@@ -409,7 +409,7 @@ fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
         Mode::EditMultipleMessage => {
             render_edit_multiple_message_control(app, frame, inner_area);
         }
-        Mode::EditMutipleDate => {
+        Mode::EditMultipleDate => {
             render_edit_multiple_date_control(app, frame, inner_area);
         }
         _ => {}

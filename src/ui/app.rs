@@ -194,7 +194,7 @@ impl App {
                                 self.focused_edit_message_area = FocusedEditMessageArea::default();
                             }
                         }
-                        Mode::EditMutipleDate => {
+                        Mode::EditMultipleDate => {
                             if let Err(e) = self.apply_multiple_date_changes().await {
                                 self.set_alert_popup(format!("Failed to apply changes: {}", e));
                             } else {
@@ -262,7 +262,7 @@ impl App {
                         }
                         1 => self.mode = Mode::EditMultipleMessage,
                         2 => {
-                            self.mode = Mode::EditMutipleDate;
+                            self.mode = Mode::EditMultipleDate;
                             // Initialize date adjustment values to 0
                             self.date_adjustment_year = 0;
                             self.date_adjustment_month = 0;
@@ -331,7 +331,7 @@ impl App {
                                 FocusedEditSingleCommitArea::DateInput
                             }
                         };
-                } else if self.mode == Mode::EditMutipleDate
+                } else if self.mode == Mode::EditMultipleDate
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     // Increase value in EditMultipleDate control area
@@ -387,7 +387,7 @@ impl App {
                                 FocusedEditSingleCommitArea::MessageInput
                             }
                         };
-                } else if self.mode == Mode::EditMutipleDate
+                } else if self.mode == Mode::EditMultipleDate
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     // Decrease value in EditMultipleDate control area
@@ -432,7 +432,7 @@ impl App {
                 if self.graph_area_horizontal_scroll > 0
                     && (self.mode == Mode::ViewCommits
                         || ((self.mode == Mode::EditMultipleMessage
-                            || self.mode == Mode::EditMutipleDate)
+                            || self.mode == Mode::EditMultipleDate)
                             && self.focused_area == FocusedArea::GraphArea))
                 {
                     // Horizontal scroll in ViewCommits mode or Edit modes when GraphArea is focused
@@ -440,7 +440,7 @@ impl App {
                     self.graph_area_horizontal_scroll_state = self
                         .graph_area_horizontal_scroll_state
                         .position(self.graph_area_horizontal_scroll);
-                } else if self.mode == Mode::EditMutipleDate
+                } else if self.mode == Mode::EditMultipleDate
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     // Navigate to previous field in EditMultipleDate
@@ -491,7 +491,7 @@ impl App {
             (_, KeyCode::Right) => {
                 if self.mode == Mode::ViewCommits
                     || ((self.mode == Mode::EditMultipleMessage
-                        || self.mode == Mode::EditMutipleDate)
+                        || self.mode == Mode::EditMultipleDate)
                         && self.focused_area == FocusedArea::GraphArea)
                 {
                     // Horizontal scroll in ViewCommits mode or Edit modes when GraphArea is focused
@@ -499,7 +499,7 @@ impl App {
                     self.graph_area_horizontal_scroll_state = self
                         .graph_area_horizontal_scroll_state
                         .position(self.graph_area_horizontal_scroll);
-                } else if self.mode == Mode::EditMutipleDate
+                } else if self.mode == Mode::EditMultipleDate
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     // Navigate to next field in EditMultipleDate
@@ -872,7 +872,7 @@ impl App {
                             ));
                         }
                     }
-                    Mode::EditMutipleDate => {
+                    Mode::EditMultipleDate => {
                         // Show confirm popup
                         let selected_count = self.count_selected_commits();
                         if selected_count == 0 {
