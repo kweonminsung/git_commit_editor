@@ -1,13 +1,13 @@
 use ratatui::{
     Frame,
+    layout::Alignment,
     style::{Color, Style},
     text::Line,
     widgets::{Block, Borders, Clear, Paragraph},
-    layout::Alignment,
 };
 
-use crate::ui::App;
 use super::util::popup_area;
+use crate::ui::App;
 
 pub fn render_popups(app: &App, frame: &mut Frame) {
     // Edit mode select popup

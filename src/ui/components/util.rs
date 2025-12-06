@@ -1,6 +1,4 @@
-use ratatui::{
-    layout::{Constraint, Flex, Layout, Rect},
-};
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
 
 /// Convert character index to byte index for UTF-8 strings
 pub fn char_to_byte_index(s: &str, char_idx: usize) -> usize {
@@ -12,10 +10,8 @@ pub fn char_to_byte_index(s: &str, char_idx: usize) -> usize {
 
 /// Calculate a centered popup area within the given area
 pub fn popup_area(area: Rect, width: u16, height: u16) -> Rect {
-    let vertical =
-        Layout::vertical([Constraint::Length(height)]).flex(Flex::Center);
-    let horizontal =
-        Layout::horizontal([Constraint::Length(width)]).flex(Flex::Center);
+    let vertical = Layout::vertical([Constraint::Length(height)]).flex(Flex::Center);
+    let horizontal = Layout::horizontal([Constraint::Length(width)]).flex(Flex::Center);
     let [area] = vertical.areas(area);
     let [area] = horizontal.areas(area);
     area

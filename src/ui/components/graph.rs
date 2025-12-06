@@ -12,11 +12,13 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation},
 };
 
-use crate::ui::{
-    types::{FocusedArea, FocusedEditDateArea, FocusedEditMessageArea, FocusedEditSingleCommitArea},
-    App, Mode,
-};
 use super::util::char_to_byte_index;
+use crate::ui::{
+    App, Mode,
+    types::{
+        FocusedArea, FocusedEditDateArea, FocusedEditMessageArea, FocusedEditSingleCommitArea,
+    },
+};
 
 pub fn render_frame(app: &mut App, frame: &mut Frame) {
     let selected_commit_cnt = app.count_selected_commits();
@@ -593,8 +595,16 @@ fn render_edit_multiple_date_control(app: &App, frame: &mut Frame, area: Rect) {
         Constraint::Length(12),
         Constraint::Fill(1),
     ]);
-    let [_, year_area, month_area, day_area, hour_area, minute_area, second_area, _] =
-        horizontal.areas(input_row);
+    let [
+        _,
+        year_area,
+        month_area,
+        day_area,
+        hour_area,
+        minute_area,
+        second_area,
+        _,
+    ] = horizontal.areas(input_row);
 
     // Helper function to render adjustment field
     let render_field =
@@ -604,17 +614,19 @@ fn render_edit_multiple_date_control(app: &App, frame: &mut Frame, area: Rect) {
             } else {
                 value.to_string()
             };
-            let widget = Paragraph::new(value_text).alignment(Alignment::Center).block(
-                Block::new()
-                    .borders(Borders::ALL)
-                    .title(label)
-                    .title_alignment(Alignment::Center)
-                    .border_style(if is_focused {
-                        Style::default().fg(Color::Yellow)
-                    } else {
-                        Style::default()
-                    }),
-            );
+            let widget = Paragraph::new(value_text)
+                .alignment(Alignment::Center)
+                .block(
+                    Block::new()
+                        .borders(Borders::ALL)
+                        .title(label)
+                        .title_alignment(Alignment::Center)
+                        .border_style(if is_focused {
+                            Style::default().fg(Color::Yellow)
+                        } else {
+                            Style::default()
+                        }),
+                );
             frame.render_widget(widget, area);
         };
 

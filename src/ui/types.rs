@@ -108,7 +108,7 @@ macro_rules! OK_KEY_CODES {
 #[macro_export]
 macro_rules! CANCEL_KEY_CODES {
     () => {
-        (_, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q'))
+        (_, KeyCode::Esc)
             | (
                 KeyModifiers::CONTROL,
                 KeyCode::Char('c') | KeyCode::Char('C'),
