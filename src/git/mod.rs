@@ -139,13 +139,9 @@ pub async fn edit_commits_batch(
 
     // Remove duplicate commits from multiple branches
     let mut commits_map: HashMap<Oid, Commit> = HashMap::new();
-    for oid_res in revwalk {
-        if let Ok(oid) = oid_res {
-            if let Ok(commit) = repo.find_commit(oid) {
-                if !commits_map.contains_key(&oid) {
-                    commits_map.insert(oid, commit);
-                }
-            }
+    for oid in revwalk.flatten() {
+        if let Ok(commit) = repo.find_commit(oid) {
+            commits_map.entry(oid).or_insert(commit);
         }
     }
     // Re-sort commits by time

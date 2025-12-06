@@ -2,6 +2,18 @@
 name = "git_commit_editor"
 version = "0.1.0"
 edition = "2024"
+authors = ["kweonminsung"]
+description = "Lightweight TUI Git commit editor"
+repository = "https://github.com/kweonminsung/git_commit_editor"
+license = "MIT"
+keywords = ["git", "tui", "git2-rs"]
+
+[[bin]]
+name = "gitedit"
+path = "src/main.rs"
+
+[profile.release]
+panic = "unwind"
 
 [dependencies]
 chrono = "0.4.42"
