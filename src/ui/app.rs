@@ -663,10 +663,10 @@ impl App {
                             self.after_input_cursor += 1;
                         }
                     }
-                } else if self.mode == Mode::ViewCommits
-                    && let Some(item) = self.commit_items.get_mut(self.graph_area_vertical_scroll)
-                {
-                    item.selected = !item.selected;
+                } else if self.mode == Mode::ViewCommits {
+                    if let Some(item) = self.commit_items.get_mut(self.graph_area_vertical_scroll) {
+                        item.selected = !item.selected;
+                    }
                 }
             }
             (_, KeyCode::Char(c)) => {
