@@ -1,0 +1,50 @@
+#!/usr/bin/expect -f
+
+# Automated test for case2: Multiple branches (no merge)
+
+set timeout 10
+set test_repo_dir [lindex $argv 0]
+
+spawn cargo run -- $test_repo_dir
+
+sleep 1
+
+# Navigate to different commits across branches
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+
+# Edit commit on feature branch
+send "\r"
+sleep 0.3
+send "\001"
+send "\013"
+send "EDITED: Feature branch commit modified"
+sleep 0.3
+send "\r"
+sleep 0.3
+
+# Navigate to another branch
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+
+# Edit another commit
+send "\r"
+sleep 0.3
+send "\001"
+send "\013"
+send "EDITED: Bugfix branch updated"
+sleep 0.3
+send "\r"
+sleep 0.3
+
+# Save and exit
+send "s"
+sleep 1
+
+expect eof

@@ -1,0 +1,50 @@
+#!/usr/bin/expect -f
+
+# Automated test for case1: Simple linear commit history
+
+set timeout 10
+set test_repo_dir [lindex $argv 0]
+
+spawn cargo run -- $test_repo_dir
+
+sleep 1
+
+# Navigate down 3 times
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+
+# Edit commit message
+send "\r"
+sleep 0.3
+send "\001"
+send "\013"
+send "EDITED: Modified by automation"
+sleep 0.3
+send "\r"
+sleep 0.3
+
+# Navigate down 2 more
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+
+# Edit another commit
+send "\r"
+sleep 0.3
+send "\001"
+send "\013"
+send "EDITED: Second change"
+sleep 0.3
+send "\r"
+sleep 0.3
+
+# Save and exit
+send "s"
+sleep 1
+
+expect eof

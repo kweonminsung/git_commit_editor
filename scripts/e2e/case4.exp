@@ -1,0 +1,70 @@
+#!/usr/bin/expect -f
+
+# Automated test for case4: Complex multi-branch with merges
+
+set timeout 10
+set test_repo_dir [lindex $argv 0]
+
+spawn cargo run -- $test_repo_dir
+
+sleep 1
+
+# Navigate through complex history
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+
+# Edit commit on develop branch
+send "\r"
+sleep 0.3
+send "\001"
+send "\013"
+send "EDITED: Develop branch commit"
+sleep 0.3
+send "\r"
+sleep 0.3
+
+# Navigate to feature branch
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+
+# Edit feature commit
+send "\r"
+sleep 0.3
+send "\001"
+send "\013"
+send "EDITED: Feature module commit"
+sleep 0.3
+send "\r"
+sleep 0.3
+
+# Navigate to another merge
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+send "\033\[B"
+sleep 0.3
+
+# Edit merge commit
+send "\r"
+sleep 0.3
+send "\001"
+send "\013"
+send "EDITED: Final merge commit"
+sleep 0.3
+send "\r"
+sleep 0.3
+
+# Save and exit
+send "s"
+sleep 1
+
+expect eof
