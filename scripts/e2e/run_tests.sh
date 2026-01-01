@@ -11,15 +11,16 @@
 #   bash run_tests.sh --compare --case case1   # Compare before/after for specific case
 #
 # Workflow:
-#   1. bash run_tests.sh               # Creates test repo and saves initial state
-#   2. cargo run -- $(pwd)             # Run the editor and make changes
-#   3. bash run_tests.sh --capture     # Save the modified state
-#   4. bash run_tests.sh --compare     # Generate diff files
+#   1. bash run_tests.sh                      # Creates test repo and saves initial state
+#   2. cargo run -- $SCRIPT_DIR/test_repo     # Run the editor and make changes
+#   3. bash run_tests.sh --capture            # Save the modified state
+#   4. bash run_tests.sh --compare            # Generate diff files
 
 cd "$(dirname "$0")"
 
-REPO_PATH=$(pwd)
-TEST_RESULTS_DIR="results"
+SCRIPT_DIR=$(pwd)
+TEST_REPO_DIR="$SCRIPT_DIR/test_repo"
+TEST_RESULTS_DIR="$SCRIPT_DIR/results"
 
 mkdir -p "$TEST_RESULTS_DIR"
 
@@ -27,17 +28,26 @@ run_test_case() {
     local case_name=$1
     local case_file=$2
     
-    bash reset_repo.sh > /dev/null 2>&1
-    bash setup_repo.sh > /dev/null 2>&1
-    bash "$case_file" > /dev/null 2>&1
+    rm -rf "$TEST_REPO_DIR"
+    mkdir -p "$TEST_REPO_DIR"
+    cd "$TEST_REPO_DIR"
+    
+    git init > /dev/null 2>&1
+    git config user.name "Test User"
+    git config user.email "test@example.com"
+    bash "$SCRIPT_DIR/$case_file" > /dev/null 2>&1
     
     git log --all --pretty=format:"%H|%an|%ae|%ad|%s" --date=iso > "$TEST_RESULTS_DIR/${case_name}_before.txt"
+    
+    cd "$SCRIPT_DIR"
 }
 
 capture_after_state() {
     local case_name=$1
     
+    cd "$TEST_REPO_DIR"
     git log --all --pretty=format:"%H|%an|%ae|%ad|%s" --date=iso > "$TEST_RESULTS_DIR/${case_name}_after.txt"
+    cd "$SCRIPT_DIR"
 }
 
 compare_states() {
