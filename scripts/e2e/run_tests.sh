@@ -20,7 +20,7 @@ cd "$(dirname "$0")"
 
 SCRIPT_DIR=$(pwd)
 TEST_REPO_DIR="$SCRIPT_DIR/test_repo"
-TEST_RESULTS_DIR="$SCRIPT_DIR/results"
+TEST_RESULTS_DIR="$SCRIPT_DIR/test_results"
 
 mkdir -p "$TEST_RESULTS_DIR"
 

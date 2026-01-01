@@ -1,2 +1,3 @@
 /target
-/scripts/e2e/results
+/scripts/e2e/test_repo
+/scripts/e2e/test_results
