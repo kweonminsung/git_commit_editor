@@ -105,16 +105,20 @@ impl Repository {
             let commit = repository.find_commit(oid)?;
             let committer_date = DateTime::from_timestamp(commit.time().seconds(), 0)
                 .ok_or(Error::InvalidCommitTime(id))?;
-            let is_utf8 = commit.message_encoding().is_none_or(|encoding| {
-                encoding.eq_ignore_ascii_case("UTF-8") || encoding.eq_ignore_ascii_case("UTF8")
-            });
+            // Treat an unreadable encoding label like an absent one.
+            let is_utf8 = commit
+                .message_encoding()
+                .unwrap_or_default()
+                .is_none_or(|encoding| {
+                    encoding.eq_ignore_ascii_case("UTF-8") || encoding.eq_ignore_ascii_case("UTF8")
+                });
             commits.push(CommitDetail {
                 id,
                 branch_names: branch_names.remove(&oid).unwrap_or_default(),
                 committer_date,
                 author_timestamp: commit.author().when().seconds(),
                 message: if is_utf8 {
-                    commit.message_raw().map(str::to_owned)
+                    commit.message_raw().ok().map(str::to_owned)
                 } else {
                     None
                 },
