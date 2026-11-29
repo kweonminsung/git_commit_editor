@@ -3,7 +3,12 @@ mod components;
 mod forms;
 mod types;
 
-use crossterm::event::{Event, EventStream, KeyEventKind};
+use std::io;
+
+use crossterm::{
+    event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyEventKind},
+    execute,
+};
 use futures::StreamExt;
 use git2::Repository;
 use ratatui::crossterm::terminal;
@@ -23,26 +28,41 @@ pub async fn run(repository: &Repository) -> Result<(), Error> {
         Error::UiInit(source)
     })?;
     let _restore = RestoreTerminal;
+    match execute!(io::stdout(), EnableBracketedPaste) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {}
+        Err(error) => return Err(Error::UiInit(error)),
+    }
     let mut events = EventStream::new();
 
     loop {
+        let mut usable = false;
         terminal
             .draw(|frame| {
-                if let Some(column) = components::draw(&app, frame) {
-                    app.list_column = column;
+                let layout = components::draw(&app, frame);
+                usable = layout.usable;
+                if let Some(list) = layout.list {
+                    app.list_top = list.top;
+                    app.list_column = list.column;
+                }
+                if usable {
+                    app.dialog_scroll = app.dialog_scroll.min(layout.dialog_max_scroll);
                 }
             })
             .map_err(Error::UiDraw)?;
         let Some(event) = events.next().await else {
             break;
         };
-        let Event::Key(key) = event.map_err(Error::UiInput)? else {
-            continue;
+        let action = match event.map_err(Error::UiInput)? {
+            Event::Key(key) if key.kind == KeyEventKind::Press && usable => app.handle_key(key),
+            Event::Key(key) if key.kind == KeyEventKind::Press && app::is_cancel_key(key) => break,
+            Event::Paste(text) if usable => {
+                app.handle_paste(&text);
+                None
+            }
+            _ => continue,
         };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
-        match app.handle_key(key) {
+        match action {
             Some(Action::Quit) => break,
             Some(Action::Prepare(edits)) => {
                 let edit_count = edits.len();
@@ -65,6 +85,7 @@ struct RestoreTerminal;
 
 impl Drop for RestoreTerminal {
     fn drop(&mut self) {
+        let _ = execute!(io::stdout(), DisableBracketedPaste);
         ratatui::restore();
     }
 }

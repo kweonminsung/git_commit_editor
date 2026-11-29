@@ -14,56 +14,60 @@ pub(super) enum Mode {
         focus: PaneFocus,
     },
 }
-impl Mode {
-    pub fn display_name(&self) -> &str {
-        match self {
-            Self::ViewCommits => "View",
-            Self::EditSingleCommit(_) => "Edit Single Commit",
-            Self::EditMultipleMessage { .. } => "Edit Multiple Message",
-            Self::EditMultipleDate { .. } => "Edit Multiple Date",
-        }
-    }
 
+impl Mode {
     pub(super) fn focused_pane(&self) -> Option<PaneFocus> {
         match self {
-            Self::EditMultipleMessage { focus } | Self::EditMultipleDate { focus, .. } => {
+            Self::EditMultipleMessage { focus, .. } | Self::EditMultipleDate { focus, .. } => {
                 Some(*focus)
             }
             _ => None,
         }
     }
 
-    pub fn key_bindings(&self) -> Vec<(&str, &str)> {
+    pub(super) fn key_bindings(&self) -> &'static [&'static str] {
         match self {
-            Self::ViewCommits => vec![
-                ("↑ ↓ ← →", "Navigate"),
-                ("Space", "Select"),
-                ("Enter", "Edit"),
-                ("Ctrl+a", "Select All"),
-                ("Ctrl+h", "Show keys"),
-                ("Esc | Ctrl+C", "Quit"),
+            Self::ViewCommits => &[
+                "↑/↓  Move between commits",
+                "←/→  Scroll long rows",
+                "Home/End  First or last commit",
+                "Space  Toggle selection",
+                "Ctrl+A  Select or clear all",
+                "Enter  Choose an edit mode",
+                "Esc / Ctrl+C  Quit",
+                "Yellow cursor · Blue selection",
             ],
-            Self::EditSingleCommit(_) => vec![
-                ("Enter", "Save"),
-                ("Ctrl+h", "Show keys"),
-                ("Esc | Ctrl+C", "Cancel"),
+            Self::EditSingleCommit(_) => &[
+                "↑/↓  Move between lines",
+                "←/→  Move the cursor",
+                "Tab / Shift+Tab  Change field",
+                "Ctrl+J  Insert a message line",
+                "Home/End  Start or end of line",
+                "Enter  Review changes",
+                "Esc / Ctrl+C  Cancel editing",
+                "Date and time are entered in UTC.",
             ],
-            Self::EditMultipleMessage { .. } => vec![
-                ("Tab", "Switch area"),
-                ("↑ ↓", "Navigate"),
-                ("← →", "Move cursor / Navigate"),
-                ("Space", "Toggle"),
-                ("Enter", "Save"),
-                ("Ctrl+h", "Show keys"),
-                ("Esc | Ctrl+C", "Cancel"),
+            Self::EditMultipleMessage { .. } => &[
+                "Tab  Switch preview and inputs",
+                "↑/↓  Move between fields or commits",
+                "←/→  Move cursor or scroll rows",
+                "Space  Toggle the focused option",
+                "All  Replace every match per commit",
+                "Case  Match case",
+                "Enter  Review changes",
+                "Esc / Ctrl+C  Cancel editing",
+                "Yellow cursor · Blue selection",
+                "Green changed row",
             ],
-            Self::EditMultipleDate { .. } => vec![
-                ("Tab", "Switch area"),
-                ("↑ ↓", "Adjust value / Navigate"),
-                ("← →", "Move cursor / Navigate"),
-                ("Enter", "Save"),
-                ("Ctrl+h", "Show keys"),
-                ("Esc | Ctrl+C", "Cancel"),
+            Self::EditMultipleDate { .. } => &[
+                "Tab  Switch preview and inputs",
+                "←/→  Change unit or scroll rows",
+                "↑/↓  Adjust value or move between commits",
+                "Enter  Review changes",
+                "Esc / Ctrl+C  Cancel editing",
+                "Yellow cursor · Blue selection",
+                "Green changed row",
+                "Adjustments are calculated in UTC.",
             ],
         }
     }

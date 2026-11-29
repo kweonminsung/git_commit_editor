@@ -1,0 +1,214 @@
+# Drive the real keyboard flows and wait for the visible state at each step.
+set timeout 10
+lassign $argv binary repo log_path scenario
+set arguments [lrange $argv 4 end]
+log_user 0
+log_file -a $log_path
+
+proc send_keys {keys} {
+    global spawn_id
+    send -i $spawn_id -- $keys
+}
+
+proc wait_for {text} {
+    global spawn_id timeout
+    # Ratatui sometimes moves the cursor across spaces instead of printing them.
+    set pattern [regsub -all {[][\\.^$*+?(){}|]} $text {\\&}]
+    set pattern [string map [list { } {(?: |\x1b\[[0-?]*[ -/]*[@-~])+}] $pattern]
+    expect {
+        -i $spawn_id
+        -re $pattern { return $expect_out(buffer) }
+        timeout { error "Timed out waiting for '$text'" }
+        eof { error "Editor exited while waiting for '$text'" }
+    }
+}
+
+proc select_commits {screen targets} {
+    # The full initial frame lists every fixture commit. Read its order because
+    # independent branches can appear in any valid topological order.
+    set rows {}
+    foreach {match oid} [regexp -all -inline {\(([0-9a-f]{8})\)} $screen] {
+        lappend rows $oid
+    }
+    set cursor [expr {[llength $rows] - 1}]
+    foreach target $targets {
+        set row [lsearch -exact $rows [string range $target 0 7]]
+        if {$row == -1} {
+            error "Commit $target was missing from the initial list ($rows)"
+        }
+        if {$row < $cursor} {
+            send_keys [string repeat "\033\[A" [expr {$cursor - $row}]]
+        } else {
+            send_keys [string repeat "\033\[B" [expr {$row - $cursor}]]
+        }
+        send_keys " "
+        set cursor $row
+    }
+}
+
+proc choose_mode {moves form_label} {
+    send_keys "\r"
+    wait_for "Select Edit Mode"
+    send_keys "[string repeat "\033\[B" $moves]\r"
+    wait_for $form_label
+}
+
+proc wait_for_exit {} {
+    global spawn_id timeout
+    expect {
+        -i $spawn_id
+        eof {}
+        timeout { error "Timed out waiting for the editor to exit" }
+    }
+    set status [wait -i $spawn_id]
+    if {[llength $status] != 4 || [lrange $status 2 3] ne {0 0}} {
+        error "Editor did not exit successfully (wait returned $status)"
+    }
+    set output $expect_out(buffer)
+    if {[string first "\033\[?1049l" $output] == -1 ||
+        [string first "\033\[?2004l" $output] == -1} {
+        error "Editor exited without restoring terminal modes"
+    }
+}
+
+if {[catch {
+    set command [list $binary]
+    if {$scenario ne "empty_repository"} {
+        lappend command $repo
+    }
+    set size {36 140}
+    if {$scenario eq "narrow_confirm"} {
+        set size {10 32}
+        set env(NO_COLOR) 1
+    }
+    spawn -noecho sh -c {stty rows "$1" cols "$2" && shift 2 && exec "$@"} gitedit-pty {*}$size {*}$command
+    match_max -i $spawn_id 65536
+    set screen [wait_for "F1 Help"]
+    if {[string first "\033\[?2004h" $screen] == -1} {
+        error "Editor did not enable bracketed paste"
+    }
+
+    switch -- $scenario {
+        empty_repository {
+            if {[string first "yet." $screen] == -1} {
+                error "Empty repository message was missing"
+            }
+            send_keys "\r"
+        }
+        paste_message {
+            set target [lindex $arguments 0]
+            select_commits $screen [list $target]
+            choose_mode 0 "Editing Commit:"
+            send_keys " first paste line\rsecond paste line\r "
+            wait_for "Ctrl+S Apply"
+            send_keys "\003\003"
+            wait_for "Commits"
+            if {[exec git -C $repo rev-parse HEAD 2>@ stderr] ne $target} {
+                error "Unbracketed paste applied an edit"
+            }
+            choose_mode 0 "Editing Commit:"
+            send_keys "\033\[200~ pasted subject\r\n\r\n한글 body\033\[201~"
+            send_keys "\r"
+            wait_for "Ctrl+S Apply"
+            send_keys "\023"
+            wait_for "Commits"
+        }
+        narrow_confirm {
+            select_commits $screen $arguments
+            choose_mode 0 "Editing Commit:"
+            send_keys " edited\r"
+            wait_for "1 signature removed"
+            wait_for "Ctrl+S Apply"
+            wait_for "Esc Cancel"
+            send_keys "\003\003"
+            wait_for "Commits"
+        }
+        single_message - cancel_rewrite - ref_conflict {
+            set target [lindex $arguments 0]
+            select_commits $screen [list $target]
+            choose_mode 0 "Editing Commit:"
+            send_keys " edited\r"
+            wait_for "Apply changes to commit [string range $target 0 7]?"
+
+            switch -- $scenario {
+                single_message {
+                    send_keys "\023"
+                    wait_for "Commits"
+                }
+                cancel_rewrite {
+                    send_keys "\003\003"
+                    wait_for "Commits"
+                }
+                ref_conflict {
+                    wait_for "3 commits rewritten"
+                    wait_for "2 local branches updated"
+                    set old_feature [lindex $arguments 1]
+                    exec git -C $repo update-ref refs/heads/feature $target $old_feature 2>@ stderr
+                    send_keys "\023"
+                    wait_for "Failed to apply changes:"
+                    send_keys "\003\003"
+                    wait_for "Commits"
+                }
+            }
+        }
+        single_date {
+            set target [lindex $arguments 0]
+            select_commits $screen [list $target]
+            choose_mode 0 "Editing Commit:"
+            send_keys "\033\[B\1770\033\[B\1779\r"
+            wait_for "Apply changes to commit [string range $target 0 7]?"
+            send_keys "\023"
+            wait_for "Commits"
+        }
+        batch_message {
+            select_commits $screen $arguments
+            choose_mode 0 "Replaced By"
+            send_keys "[string repeat "\033\[B" 3]fix:\033\[Bchore:\r"
+            wait_for "Apply changes to 2 commits?"
+            send_keys "\023"
+            wait_for "Commits"
+        }
+        regex_retry {
+            send_keys "\001"
+            choose_mode 0 "Replaced By"
+            send_keys " [string repeat "\033\[B" 3]\[\033\[Bchore: \$1\r"
+            wait_for "Invalid search pattern:"
+            set tip [exec git -C $repo rev-parse HEAD 2>@ stderr]
+            if {$tip ne [lindex $arguments 0]} {
+                error "Invalid regex changed the branch tip to $tip"
+            }
+            send_keys "\003"
+            send_keys "\033\[A\177"
+            send_keys {^fix: (.+)$}
+            send_keys "\r"
+            wait_for "Apply changes to 2 commits?"
+            send_keys "\023"
+            wait_for "Commits"
+        }
+        batch_date {
+            send_keys "\001"
+            choose_mode 1 "Year"
+            send_keys "\033\[C\033\[A\r"
+            wait_for "Apply changes to 2 commits?"
+            send_keys "\023"
+            wait_for "Commits"
+        }
+        shallow_boundary {
+            select_commits $screen $arguments
+            choose_mode 0 "Editing Commit:"
+            send_keys " edited\r"
+            wait_for "Cannot rewrite shallow boundary commit"
+            send_keys "\003\003"
+            wait_for "Commits"
+        }
+        default { error "Unknown scenario '$scenario'" }
+    }
+
+    send_keys "\003"
+    wait_for_exit
+} message]} {
+    puts stderr "$scenario: $message"
+    catch {close}
+    catch {wait -nowait}
+    exit 1
+}

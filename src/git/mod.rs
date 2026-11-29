@@ -25,6 +25,7 @@ pub struct CommitDates {
 #[derive(Debug, Clone)]
 pub struct CommitDetail {
     pub id: Oid,
+    pub branch_names: Vec<String>,
     pub committer_date: DateTime<Utc>,
     pub author_timestamp: i64,
     /// A message available to the UTF-8 editor.
@@ -40,6 +41,13 @@ pub fn open_repository(path: &str) -> Result<Repository, Error> {
 
 pub fn get_commits(repository: &Repository) -> Result<Vec<CommitDetail>, Error> {
     let branches = references::list_local_branch_tips(repository)?;
+    let mut branch_names: HashMap<Oid, Vec<String>> = HashMap::new();
+    for tip in &branches {
+        branch_names
+            .entry(tip.oid)
+            .or_default()
+            .push(tip.short_name());
+    }
     let mut commits = Vec::new();
 
     for oid in walk_commits(repository, &branches)? {
@@ -52,6 +60,7 @@ pub fn get_commits(repository: &Repository) -> Result<Vec<CommitDetail>, Error> 
         });
         commits.push(CommitDetail {
             id: oid,
+            branch_names: branch_names.remove(&oid).unwrap_or_default(),
             committer_date,
             author_timestamp: commit.author().when().seconds(),
             message: is_utf8
@@ -75,3 +84,4 @@ fn walk_commits<'repository>(
     }
     Ok(walk)
 }
+use std::collections::HashMap;
