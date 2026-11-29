@@ -9,7 +9,7 @@ Disable default features to build only the library:
 
 ```toml
 [dependencies]
-gitedit = { version = "0.1", default-features = false }
+gitedit = { version = "0.1.1", default-features = false }
 ```
 
 Pass a repository path and the full SHA-1 commit ID. This example prints the

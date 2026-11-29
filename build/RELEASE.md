@@ -32,7 +32,7 @@ executable in a pseudo-terminal, extract the archive and pass the executable
 to the E2E runner.
 
 ```bash
-package=gitedit-v0.1.0-aarch64-apple-darwin
+package=gitedit-v0.1.1-aarch64-apple-darwin
 check_dir=$(mktemp -d)
 tar -xzf "target/dist/$package.tar.gz" -C "$check_dir"
 bash tests/e2e/run_e2e_test.sh "$check_dir/$package/gitedit"
@@ -45,11 +45,22 @@ Actions to build the package matrix and download the `release-assets` artifact
 for review. From the extracted artifact directory, check the archive hashes
 with `shasum -a 256 --check SHA256SUMS`.
 
-When ready to publish, push the tag that matches `Cargo.toml`. The tag
-`v0.1.0` uses [the first release notes](releases/0.1.0.md). The workflow tests
-each packaged executable before creating the release.
+Add the release notes in `build/releases/<version>.md` and push the tag that
+matches `Cargo.toml`. The workflow tests each packaged executable before
+creating the release.
 
 ```bash
-git tag -a v0.1.0 -m 'Release v0.1.0'
-git push origin refs/tags/v0.1.0
+git tag -a v0.1.1 -m 'Release v0.1.1'
+git push origin refs/tags/v0.1.1
+```
+
+## Publish the Cargo package
+
+Publish the `gitedit` crate from the same commit as the GitHub release. Check
+the files in the package and verify the build before uploading.
+
+```bash
+cargo package --locked --list
+cargo publish --locked --dry-run
+cargo publish --locked
 ```
