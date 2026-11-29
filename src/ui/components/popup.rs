@@ -1,73 +1,56 @@
 use ratatui::{
     Frame,
-    layout::Alignment,
+    layout::{Alignment, Constraint, Flex, Layout, Rect},
     style::{Color, Style},
     text::Line,
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
 };
 
-use super::util::popup_area;
-use crate::ui::App;
+use crate::ui::{
+    App,
+    app::{Dialog, EditChoice, EditMenu},
+};
 
 pub fn render_popups(app: &App, frame: &mut Frame) {
-    // Edit mode select popup
-    if app.show_edit_mode_select_popup {
-        render_edit_mode_select_popup(app, frame);
-    }
-
-    // Alert popup
-    if app.show_alert_popup {
-        render_alert_popup(app, frame);
-    }
-
-    // Confirm popup
-    if app.show_confirm_popup {
-        render_confirm_popup(app, frame);
-    }
-
-    // Help popup
-    if app.show_help_popup {
-        render_help_popup(app, frame);
+    match &app.dialog {
+        Some(Dialog::EditMode(menu)) => render_edit_mode_select_popup(frame, menu),
+        Some(Dialog::Alert(message)) => render_alert_popup(frame, message),
+        Some(Dialog::Confirm { plan, message }) => {
+            render_confirm_popup(frame, message, plan.signatures_removed);
+        }
+        Some(Dialog::Help) => render_help_popup(app, frame),
+        None => {}
     }
 }
 
-fn render_edit_mode_select_popup(app: &App, frame: &mut Frame) {
+fn render_edit_mode_select_popup(frame: &mut Frame, menu: &EditMenu) {
     frame.render_widget(Clear, frame.area());
 
-    let selected_commit_cnt = app.count_selected_commits();
     let area = popup_area(frame.area(), 35, 8);
-    let text = Paragraph::new(vec![
-        Line::from("Edit Single Commit")
-            .centered()
-            .style(if selected_commit_cnt == 1 {
-                if app.edit_mode_select_popup_cursor == 0 {
-                    Style::default().fg(Color::Yellow)
-                } else {
-                    Style::default()
-                }
-            } else {
+    let mut lines: Vec<_> = EditChoice::ALL
+        .into_iter()
+        .map(|choice| {
+            let label = match choice {
+                EditChoice::Single => "Edit Single Commit",
+                EditChoice::Message => "Edit Commit Message(Multiple)",
+                EditChoice::Date => "Edit Commit Date(Multiple)",
+            };
+            let style = if !menu.allows(choice) {
                 Style::default().fg(Color::DarkGray)
-            }),
-        Line::from("Edit Commit Message(Multiple)")
-            .centered()
-            .style(if app.edit_mode_select_popup_cursor == 1 {
+            } else if menu.selected() == choice {
                 Style::default().fg(Color::Yellow)
             } else {
                 Style::default()
-            }),
-        Line::from("Edit Commit Date(Multiple)").centered().style(
-            if app.edit_mode_select_popup_cursor == 2 {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default()
-            },
-        ),
+            };
+            Line::from(label).centered().style(style)
+        })
+        .collect();
+    lines.extend([
         Line::from(""),
         Line::from("Enter: Confirm").centered(),
         Line::from("Esc: Cancel").centered(),
-    ])
-    .centered()
-    .block(
+    ]);
+    let text = Paragraph::new(lines).centered().block(
         Block::new()
             .borders(Borders::ALL)
             .title(Line::from(" Select Edit Mode ").centered()),
@@ -76,42 +59,47 @@ fn render_edit_mode_select_popup(app: &App, frame: &mut Frame) {
     frame.render_widget(text, area);
 }
 
-fn render_alert_popup(app: &App, frame: &mut Frame) {
+fn render_alert_popup(frame: &mut Frame, message: &str) {
     frame.render_widget(Clear, frame.area());
 
-    let area = popup_area(frame.area(), 50, 5);
-    let text = Paragraph::new(vec![
-        Line::from(app.alert_popup_message.clone()).centered(),
-        Line::from(""),
-        Line::from("(Press any key)"),
-    ])
-    .centered()
-    .block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(Line::from(" Alert ").centered()),
-    );
+    let area = popup_area(frame.area(), 70, 8);
+    let message = format!("{message}\n\n(Press any key)");
+    let text = Paragraph::new(message)
+        .wrap(Wrap { trim: true })
+        .centered()
+        .block(
+            Block::new()
+                .borders(Borders::ALL)
+                .title(Line::from(" Alert ").centered()),
+        );
 
     frame.render_widget(text, area);
 }
 
-fn render_confirm_popup(app: &App, frame: &mut Frame) {
+fn render_confirm_popup(frame: &mut Frame, message: &str, signatures_removed: usize) {
     frame.render_widget(Clear, frame.area());
 
-    let area = popup_area(frame.area(), 40, 6);
-    let text = Paragraph::new(vec![
-        Line::from(app.confirm_popup_message.clone()).centered(),
+    let mut lines = vec![Line::from(message)];
+    if signatures_removed > 0 {
+        lines.push(Line::from(format!(
+            "This removes signatures from {signatures_removed} commit(s)."
+        )));
+    }
+    lines.extend([
         Line::from(""),
-        Line::from("Enter: Confirm").centered(),
-        Line::from("Esc: Cancel").centered(),
-    ])
-    .centered()
-    .block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(Line::from(" Confirm ").centered())
-            .border_style(Style::default().fg(Color::Yellow)),
-    );
+        Line::from("Enter: Confirm"),
+        Line::from("Esc: Cancel"),
+    ]);
+    let area = popup_area(frame.area(), 60, lines.len() as u16 + 2);
+    let text = Paragraph::new(lines)
+        .wrap(Wrap { trim: true })
+        .centered()
+        .block(
+            Block::new()
+                .borders(Borders::ALL)
+                .title(Line::from(" Confirm ").centered())
+                .border_style(Style::default().fg(Color::Yellow)),
+        );
 
     frame.render_widget(text, area);
 }
@@ -119,11 +107,11 @@ fn render_confirm_popup(app: &App, frame: &mut Frame) {
 fn render_help_popup(app: &App, frame: &mut Frame) {
     frame.render_widget(Clear, frame.area());
 
-    let key_bindings = app.mode.get_key_bindings();
+    let key_bindings = app.mode.key_bindings();
 
     // Calculate popup height based on key bindings count
     let popup_height = (key_bindings.len() as u16) + 6; // title + padding + bindings + footer
-    let popup_area_rect = popup_area(frame.area(), 50, popup_height);
+    let area = popup_area(frame.area(), 50, popup_height);
 
     // Create help content
     let mut lines = vec![
@@ -132,7 +120,7 @@ fn render_help_popup(app: &App, frame: &mut Frame) {
     ];
 
     for (key, description) in key_bindings {
-        lines.push(Line::from(format!("  {:20} {}", key, description)).style(Style::default()));
+        lines.push(Line::from(format!("  {key:20} {description}")).style(Style::default()));
     }
 
     lines.push(Line::from(""));
@@ -145,5 +133,14 @@ fn render_help_popup(app: &App, frame: &mut Frame) {
             .title_alignment(Alignment::Center),
     );
 
-    frame.render_widget(help_text, popup_area_rect);
+    frame.render_widget(help_text, area);
+}
+
+/// Calculate a centered popup area within the given area
+fn popup_area(area: Rect, width: u16, height: u16) -> Rect {
+    let vertical = Layout::vertical([Constraint::Length(height)]).flex(Flex::Center);
+    let horizontal = Layout::horizontal([Constraint::Length(width)]).flex(Flex::Center);
+    let [area] = vertical.areas(area);
+    let [area] = horizontal.areas(area);
+    area
 }
