@@ -1,26 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-cd "$script_dir/../.."
-
-if [[ $# -ne 0 ]]; then
-    printf 'Usage: bash tests/e2e/run_e2e_test.sh\n' >&2
+if [[ $# -gt 1 ]]; then
+    printf 'Usage: bash tests/e2e/run_e2e_test.sh [gitedit-binary]\n' >&2
     exit 2
 fi
 
-for command in cargo git expect; do
+if [[ $# -eq 1 ]]; then
+    if [[ ! -f $1 || ! -x $1 ]]; then
+        printf 'gitedit is not executable at %s.\n' "$1" >&2
+        exit 2
+    fi
+    binary=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+fi
+
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "$script_dir/../.."
+
+for command in git expect; do
     if ! command -v "$command" >/dev/null; then
         printf 'E2E tests require %s on PATH.\n' "$command" >&2
         exit 1
     fi
 done
 
-target_dir=${CARGO_TARGET_DIR:-target}
-cargo build --locked --bin gitedit --target-dir "$target_dir"
-binary=$(cd "$target_dir" && pwd)/debug/gitedit
+if [[ $# -eq 0 ]]; then
+    target_dir=${CARGO_TARGET_DIR:-target}
+    cargo build --locked --bin gitedit --target-dir "$target_dir"
+    binary=$(cd "$target_dir" && pwd)/debug/gitedit
+fi
 if [[ ! -x $binary ]]; then
-    printf 'Built gitedit was not found at %s.\n' "$binary" >&2
+    printf 'gitedit is not executable at %s.\n' "$binary" >&2
     exit 1
 fi
 

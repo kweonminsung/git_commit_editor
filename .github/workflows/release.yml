@@ -1,0 +1,175 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Validate the release version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the Cargo version
+        id: version
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "git_commit_editor") | .version')
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
+            printf 'Tag %s must match Cargo version v%s\n' "$GITHUB_REF_NAME" "$version" >&2
+            exit 1
+          fi
+          prerelease=false
+          if [[ ${version%%+*} == *-* ]]; then
+            prerelease=true
+          fi
+          printf 'version=%s\nprerelease=%s\n' "$version" "$prerelease" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust and the target
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+
+      - name: Install Linux build and test tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes binutils build-essential expect musl-tools
+
+      - name: Install Expect on macOS if needed
+        if: runner.os == 'macOS'
+        run: command -v expect || brew install expect
+
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --version 0.9.2 --features cli
+
+      - name: Build and package gitedit
+        run: bash build/package-release.sh "$TARGET"
+
+      - name: Run E2E tests against the packaged binary
+        run: |
+          name="gitedit-v$VERSION-$TARGET"
+          tar -xzf "target/dist/$name.tar.gz" -C "$RUNNER_TEMP"
+          bash tests/e2e/run_e2e_test.sh "$RUNNER_TEMP/$name/gitedit"
+        env:
+          TMPDIR: ${{ runner.temp }}
+
+      - name: Upload E2E logs on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-logs-${{ matrix.target }}
+          path: ${{ runner.temp }}/gitedit-e2e.*/*/*.log
+          if-no-files-found: ignore
+
+      - name: Upload the verified package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.target }}
+          path: target/dist/*.tar.gz
+          if-no-files-found: error
+
+  assemble:
+    name: Assemble the release assets
+    needs: package
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate checksums
+        working-directory: release-assets
+        run: LC_ALL=C sha256sum -- *.tar.gz > SHA256SUMS
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+
+  release:
+    name: Publish the GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, assemble]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tagged revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the verified release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Verify the release checksums
+        working-directory: release-assets
+        run: sha256sum --check SHA256SUMS
+
+      - name: Resolve release notes
+        id: notes
+        run: |
+          notes="build/releases/$VERSION.md"
+          if [[ -s $notes ]]; then
+            printf 'path=%s\ngenerate=false\n' "$notes" >> "$GITHUB_OUTPUT"
+          else
+            printf 'generate=true\n' >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+
+      - name: Create the release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          body_path: ${{ steps.notes.outputs.path }}
+          generate_release_notes: ${{ steps.notes.outputs.generate }}
+          prerelease: ${{ needs.version.outputs.prerelease }}
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*.tar.gz
+            release-assets/SHA256SUMS

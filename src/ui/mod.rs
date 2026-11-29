@@ -5,23 +5,21 @@ mod types;
 
 use std::io;
 
-use crossterm::{
-    event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyEventKind},
-    execute,
-};
-use futures::StreamExt;
 use git2::Repository;
-use ratatui::crossterm::terminal;
+use ratatui::crossterm::{
+    event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind},
+    execute, terminal,
+};
 
 use crate::{error::Error, git};
 use app::{Action, App};
 use types::{CommitItem, Mode};
 
-pub async fn run(repository: &Repository) -> Result<(), Error> {
+pub fn run(repository: &Repository) -> Result<(), Error> {
     let mut app = App::default();
     app.set_commits(git::get_commits(repository)?);
     let mut terminal = ratatui::try_init().map_err(|source| {
-        // Use Ratatui's Crossterm state to detect a partially opened terminal.
+        // Initialization may fail after enabling raw mode.
         if matches!(terminal::is_raw_mode_enabled(), Ok(true)) {
             ratatui::restore();
         }
@@ -33,8 +31,6 @@ pub async fn run(repository: &Repository) -> Result<(), Error> {
         Err(error) if error.kind() == io::ErrorKind::Unsupported => {}
         Err(error) => return Err(Error::UiInit(error)),
     }
-    let mut events = EventStream::new();
-
     loop {
         let mut usable = false;
         terminal
@@ -50,10 +46,7 @@ pub async fn run(repository: &Repository) -> Result<(), Error> {
                 }
             })
             .map_err(Error::UiDraw)?;
-        let Some(event) = events.next().await else {
-            break;
-        };
-        let action = match event.map_err(Error::UiInput)? {
+        let action = match event::read().map_err(Error::UiInput)? {
             Event::Key(key) if key.kind == KeyEventKind::Press && usable => app.handle_key(key),
             Event::Key(key) if key.kind == KeyEventKind::Press && app::is_cancel_key(key) => break,
             Event::Paste(text) if usable => {
