@@ -47,8 +47,8 @@ finish() {
 trap 'finish "$?"' EXIT
 
 for test_case in \
-    startup_errors empty_repository single_message single_date batch_message regex_retry \
-    merge_history batch_date cancel_rewrite ref_conflict shallow_history
+    startup_errors empty_repository paste_message narrow_confirm single_message single_date \
+    batch_message regex_retry merge_history batch_date cancel_rewrite ref_conflict shallow_history
 do
     printf 'Running %s\n' "$test_case"
     (

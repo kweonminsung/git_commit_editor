@@ -2,7 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{
     CommitItem, Mode,
-    forms::{DateForm, EditError, MessageForm, SingleCommitForm},
+    forms::{DateForm, EditError, MessageForm, SingleCommitForm, SingleField},
     types::PaneFocus,
 };
 use crate::error::Error;
@@ -50,8 +50,8 @@ impl EditMenu {
         self.choices[self.cursor]
     }
 
-    pub(super) fn allows(&self, choice: EditChoice) -> bool {
-        self.choices.contains(&choice)
+    pub(super) fn choices(&self) -> &[EditChoice] {
+        self.choices
     }
 
     fn move_selection(&mut self, key: KeyCode) {
@@ -73,7 +73,10 @@ pub(super) enum Action {
 pub(super) struct App {
     pub(super) mode: Mode,
     pub(super) dialog: Option<Dialog>,
+    pub(super) dialog_scroll: usize,
+    pub(super) status: Option<String>,
     pub(super) list_row: usize,
+    pub(super) list_top: usize,
     pub(super) list_column: usize,
     pub(super) commit_items: Vec<CommitItem>,
     // Keep the last search and replacement when returning to the commit list.
@@ -90,6 +93,7 @@ impl App {
             })
             .collect();
         self.list_row = self.commit_items.len().saturating_sub(1);
+        self.list_top = 0;
         self.list_column = 0;
     }
 
@@ -106,8 +110,10 @@ impl App {
             return None;
         }
 
+        self.status = None;
+        self.dialog_scroll = 0;
         match (key.modifiers, key.code) {
-            (KeyModifiers::CONTROL, KeyCode::Char('h' | 'H')) => {
+            (_, KeyCode::F(1)) | (KeyModifiers::CONTROL, KeyCode::Char('h' | 'H')) => {
                 self.dialog = Some(Dialog::Help);
             }
             (KeyModifiers::CONTROL, KeyCode::Char('a' | 'A')) => {
@@ -118,27 +124,41 @@ impl App {
                     }
                 }
             }
-            (_, KeyCode::Tab | KeyCode::BackTab) => {
-                if let Mode::EditMultipleMessage { focus } | Mode::EditMultipleDate { focus, .. } =
-                    &mut self.mode
-                {
-                    *focus = match *focus {
+            (_, KeyCode::Tab | KeyCode::BackTab) => match &mut self.mode {
+                Mode::EditSingleCommit(form) => form.handle_key(key.code),
+                Mode::EditMultipleMessage { focus } | Mode::EditMultipleDate { focus, .. } => {
+                    *focus = match focus {
                         PaneFocus::List => PaneFocus::Form,
                         PaneFocus::Form => PaneFocus::List,
                     };
                 }
+                Mode::ViewCommits => {}
+            },
+            (KeyModifiers::ALT, KeyCode::Enter)
+            | (KeyModifiers::CONTROL, KeyCode::Char('j' | 'J')) => {
+                if let Mode::EditSingleCommit(form) = &mut self.mode
+                    && form.focus == SingleField::Message
+                {
+                    form.paste("\n");
+                }
             }
             (_, KeyCode::Enter) if matches!(self.mode, Mode::ViewCommits) => {
-                self.dialog = Some(match EditMenu::new(self.count_selected_commits()) {
-                    Some(menu) => Dialog::EditMode(menu),
-                    None => Dialog::Alert("Please select at least one commit to edit.".into()),
-                });
+                if !self.commit_items.is_empty() {
+                    self.dialog = Some(match EditMenu::new(self.count_selected_commits()) {
+                        Some(menu) => Dialog::EditMode(menu),
+                        None => Dialog::Alert(
+                            "Select commits with Space or Ctrl+A before editing.".into(),
+                        ),
+                    });
+                }
             }
             (_, KeyCode::Enter) => match self.prepare_edits() {
                 Ok(edits) if edits.is_empty() => self.show_alert("No changes to apply.".into()),
                 Ok(edits) => return Some(Action::Prepare(edits)),
                 Err(error) => self.show_alert(error.to_string()),
             },
+            (modifiers, KeyCode::Char(_))
+                if modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {}
             (_, code) => self.handle_mode_key(code),
         }
         None
@@ -150,8 +170,21 @@ impl App {
         }
 
         match (dialog, key.code) {
+            (
+                dialog @ (Dialog::Alert(_) | Dialog::Help | Dialog::Confirm { .. }),
+                KeyCode::Up | KeyCode::Down,
+            ) => {
+                self.dialog_scroll = if key.code == KeyCode::Up {
+                    self.dialog_scroll.saturating_sub(1)
+                } else {
+                    self.dialog_scroll.saturating_add(1)
+                };
+                self.dialog = Some(dialog);
+            }
             (Dialog::Alert(_) | Dialog::Help, _) => {}
-            (Dialog::Confirm { plan, .. }, KeyCode::Enter | KeyCode::Char(' ')) => {
+            (Dialog::Confirm { plan, .. }, KeyCode::Char('s' | 'S'))
+                if key.modifiers == KeyModifiers::CONTROL =>
+            {
                 return Some(Action::Apply(plan));
             }
             (Dialog::EditMode(mut menu), KeyCode::Up | KeyCode::Down) => {
@@ -182,6 +215,24 @@ impl App {
             (dialog, _) => self.dialog = Some(dialog),
         }
         None
+    }
+
+    pub(super) fn handle_paste(&mut self, text: &str) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text: String = normalized
+            .chars()
+            .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+            .collect();
+        match &mut self.mode {
+            Mode::EditSingleCommit(form) => form.paste(&text),
+            Mode::EditMultipleMessage {
+                focus: PaneFocus::Form,
+            } => self.message_form.paste(&text),
+            _ => {}
+        }
     }
 
     fn handle_mode_key(&mut self, key: KeyCode) {
@@ -216,7 +267,7 @@ impl App {
             KeyCode::Down => *row = (*row + 1).min(last),
             KeyCode::Left => *column = column.saturating_sub(1),
             KeyCode::Right => *column += 1,
-            KeyCode::Home | KeyCode::End if !matches!(self.mode, Mode::EditMultipleDate { .. }) => {
+            KeyCode::Home | KeyCode::End => {
                 *row = if key == KeyCode::Home { 0 } else { last };
             }
             _ => {}
@@ -289,18 +340,22 @@ impl App {
                 let id = form.commit.id.to_string();
                 format!("Apply changes to commit {}?", &id[..8])
             }
-            Mode::EditMultipleDate { .. } => {
-                format!("Apply date adjustment to {edit_count} commit(s)?")
+            _ => {
+                let unit = if edit_count == 1 { "commit" } else { "commits" };
+                format!("Apply changes to {edit_count} {unit}?")
             }
-            _ => format!("Apply changes to {edit_count} commit(s)?"),
         };
+        self.dialog_scroll = 0;
         self.dialog = Some(Dialog::Confirm { plan, message });
     }
 
     pub(super) fn finish_rewrite(&mut self, commits: Result<Vec<CommitDetail>, Error>) {
         self.return_to_commit_list();
         match commits {
-            Ok(commits) => self.set_commits(commits),
+            Ok(commits) => {
+                self.set_commits(commits);
+                self.status = Some("Changes saved".into());
+            }
             Err(error) => {
                 self.show_alert(format!("Changes saved. Failed to reload commits: {error}"));
             }
@@ -308,11 +363,12 @@ impl App {
     }
 
     pub(super) fn show_alert(&mut self, message: String) {
+        self.dialog_scroll = 0;
         self.dialog = Some(Dialog::Alert(message));
     }
 }
 
-fn is_cancel_key(key: KeyEvent) -> bool {
+pub(super) fn is_cancel_key(key: KeyEvent) -> bool {
     matches!(
         (key.modifiers, key.code),
         (_, KeyCode::Esc) | (KeyModifiers::CONTROL, KeyCode::Char('c' | 'C'))

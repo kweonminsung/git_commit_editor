@@ -83,6 +83,14 @@ impl RewritePlan {
         self.references.is_empty()
     }
 
+    pub fn commit_count(&self) -> usize {
+        self.objects.len()
+    }
+
+    pub fn branch_count(&self) -> usize {
+        self.references.len()
+    }
+
     pub fn apply(self, repository: &Repository) -> Result<(), Error> {
         if self.is_empty() {
             return Ok(());

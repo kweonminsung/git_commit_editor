@@ -13,6 +13,13 @@ pub(super) struct BranchTip {
     pub(super) oid: Oid,
 }
 
+impl BranchTip {
+    pub(super) fn short_name(&self) -> String {
+        String::from_utf8_lossy(self.name.strip_prefix(b"refs/heads/").unwrap_or(&self.name))
+            .into_owned()
+    }
+}
+
 pub(super) fn list_local_branch_tips(repository: &Repository) -> Result<Vec<BranchTip>, Error> {
     let mut tips = Vec::new();
     for branch in repository.branches(Some(BranchType::Local))? {

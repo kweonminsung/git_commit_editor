@@ -1,10 +1,7 @@
-use std::borrow::Cow;
-
 use ratatui::{
     Frame,
     layout::{
-        Alignment,
-        Constraint::{self, Fill, Length, Ratio},
+        Constraint::{Fill, Length, Ratio},
         Layout, Rect,
     },
     style::{Color, Style},
@@ -12,206 +9,194 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph},
 };
 
-use crate::ui::{
-    App, Mode,
-    forms::{DateForm, MessageField, MessageForm, SingleCommitForm, SingleField, TextInput},
-    types::PaneFocus,
+use super::text;
+use crate::ui::forms::{
+    DateForm, MessageField, MessageForm, SingleCommitForm, SingleField, TextInput,
 };
 
-pub(super) fn render_batch(app: &App, frame: &mut Frame, area: Rect) {
-    let focused = app.mode.focused_pane() == Some(PaneFocus::Form);
-    let border_block = Block::new()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(if focused { Color::Yellow } else { Color::White }));
-    let inner_area = border_block.inner(area);
-    frame.render_widget(border_block, area);
-
-    match &app.mode {
-        Mode::EditMultipleMessage { .. } => {
-            render_edit_multiple_message_control(&app.message_form, focused, frame, inner_area);
-        }
-        Mode::EditMultipleDate { form, .. } => {
-            render_edit_multiple_date_control(form, focused, frame, inner_area);
-        }
-        _ => {}
-    }
-}
-
-fn render_edit_multiple_message_control(
+pub(super) fn render_message(
     form: &MessageForm,
     focused: bool,
+    invalid: bool,
     frame: &mut Frame,
     area: Rect,
 ) {
-    let vertical = Layout::vertical([Length(3), Constraint::Min(3)]);
-    let [checkboxes_area, input_area] = vertical.areas(area);
-    let horizontal = Layout::horizontal([
-        Fill(1),
-        Length(12),
-        Length(5),
-        Length(20),
-        Length(5),
-        Length(15),
-        Length(5),
-        Fill(1),
-    ]);
-    let [
-        _,
-        regex_label,
-        regex_box,
-        all_label,
-        all_box,
-        case_label,
-        case_box,
-        _,
-    ] = horizontal.areas(checkboxes_area);
-    let checkboxes = [
-        (
-            MessageField::UseRegex,
-            "Use Regex ",
-            form.use_regex,
-            regex_label,
-            regex_box,
-        ),
-        (
-            MessageField::SearchAll,
-            "Search All Matches ",
-            form.search_all,
-            all_label,
-            all_box,
-        ),
-        (
-            MessageField::CaseSensitive,
-            "Case Sensitive ",
-            form.case_sensitive,
-            case_label,
-            case_box,
-        ),
+    let [options, find, replace] = Layout::vertical([Length(1); 3]).areas(area);
+    let wide = area.width >= 56;
+    let labels = if wide {
+        ["Regex", "All matches", "Match case"]
+    } else {
+        ["Regex", "All", "Case"]
+    };
+    let fields = [
+        (MessageField::UseRegex, form.use_regex),
+        (MessageField::SearchAll, form.search_all),
+        (MessageField::CaseSensitive, form.case_sensitive),
     ];
-
-    for (field, label, checked, label_area, box_area) in checkboxes {
-        let style = focus_style(focused && form.focus == field);
-        let label = Paragraph::new(label)
-            .alignment(Alignment::Right)
-            .style(style);
-        let checkbox = Paragraph::new(if checked { "[x]" } else { "[ ]" })
-            .alignment(Alignment::Left)
-            .style(style);
-        frame.render_widget(label, label_area);
-        frame.render_widget(checkbox, box_area);
+    let option_areas: [Rect; 3] = if wide {
+        Layout::horizontal([Length(13), Length(19), Fill(1)]).areas(options)
+    } else {
+        Layout::horizontal([Fill(1); 3]).areas(options)
+    };
+    for (((field, checked), label), area) in fields.into_iter().zip(labels).zip(option_areas) {
+        let focused = focused && form.focus == field;
+        let mark = if checked { 'x' } else { ' ' };
+        frame.render_widget(
+            Line::styled(
+                format!("{}[{mark}] {label}", pointer(focused)),
+                focus_style(focused),
+            ),
+            area,
+        );
     }
 
-    let [before, after] = Layout::horizontal([Ratio(1, 2); 2]).areas(input_area);
-    render_text_input(
-        frame,
-        before,
-        " Filter by ",
+    let label = if invalid { "Find!  " } else { "Find   " };
+    render_field(
+        label,
         &form.before,
         focused && form.focus == MessageField::Before,
-    );
-    render_text_input(
         frame,
-        after,
-        " Replaced By ",
+        find,
+    );
+    render_field(
+        "Replace",
         &form.after,
         focused && form.focus == MessageField::After,
+        frame,
+        replace,
     );
 }
 
-fn render_edit_multiple_date_control(
-    form: &DateForm,
-    focused: bool,
-    frame: &mut Frame,
-    area: Rect,
-) {
-    let [title_area, _, input_row] =
-        Layout::vertical([Length(1), Length(1), Length(3)]).areas(area);
-    let title =
-        Paragraph::new("Adjust Date/Time for Selected Commits").alignment(Alignment::Center);
-    frame.render_widget(title, title_area);
+pub(super) fn date_height(width: u16) -> u16 {
+    if width >= 72 { 1 } else { 2 }
+}
 
-    let field_areas: [Rect; 8] = Layout::horizontal([
-        Fill(1),
-        Length(12),
-        Length(12),
-        Length(12),
-        Length(12),
-        Length(12),
-        Length(12),
-        Fill(1),
-    ])
-    .areas(input_row);
-    for ((label, value, field_focused), &area) in form.fields().zip(&field_areas[1..7]) {
-        let widget = Paragraph::new(format!("{value:+}"))
-            .alignment(Alignment::Center)
-            .block(
-                Block::new()
-                    .borders(Borders::ALL)
-                    .title(label)
-                    .title_alignment(Alignment::Center)
-                    .border_style(focus_style(focused && field_focused)),
-            );
-        frame.render_widget(widget, area);
+pub(super) fn render_date(form: &DateForm, focused: bool, frame: &mut Frame, area: Rect) {
+    let wide = date_height(area.width) == 1;
+    let fields: [Rect; 6] = if wide {
+        Layout::horizontal([Fill(1); 6]).areas(area)
+    } else {
+        let [first, second] = Layout::vertical([Length(1); 2]).areas(area);
+        let [year, month, day] = Layout::horizontal([Fill(1); 3]).areas(first);
+        let [hour, minute, second] = Layout::horizontal([Fill(1); 3]).areas(second);
+        [year, month, day, hour, minute, second]
+    };
+    for (((label, value, active), short), area) in form
+        .fields()
+        .zip(["Year", "Month", "Day", "Hour", "Min", "Sec"])
+        .zip(fields)
+    {
+        let label = if wide { label } else { short };
+        let focused = focused && active;
+        frame.render_widget(
+            Line::styled(
+                format!("{}{label} {value:+}", pointer(focused)),
+                focus_style(focused),
+            ),
+            area,
+        );
     }
 }
 
 pub(super) fn render_single(form: &SingleCommitForm, frame: &mut Frame, area: Rect) {
-    let commit = &form.commit;
-    let vertical = Layout::vertical([Length(3), Length(3), Length(3), Fill(1)]);
-    let [info_area, message_area, date_time_area, _] = vertical.areas(area);
-    let commit_info = format!(
-        "Editing Commit: ({}) {}",
-        &commit.id.to_string()[..8],
-        commit.committer_date.format("%b %d %Y %H:%M:%S"),
+    let [header, message, datetime] = Layout::vertical([Length(1), Fill(1), Length(1)]).areas(area);
+    let id = form.commit.id.to_string();
+    frame.render_widget(
+        Line::from(format!("Editing commit {} · UTC", &id[..8])),
+        header,
     );
-    let info_paragraph = Paragraph::new(vec![Line::from(""), Line::from(commit_info).centered()])
-        .block(Block::new().borders(Borders::NONE));
-    frame.render_widget(info_paragraph, info_area);
 
-    let [date_area, time_area] = Layout::horizontal([Ratio(1, 2); 2]).areas(date_time_area);
-    render_text_input(
-        frame,
+    let focused = form.focus == SingleField::Message;
+    let label = if form.commit.message.is_some() {
+        "Message"
+    } else {
+        "Message (replace non-UTF-8)"
+    };
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .title(format!(" {}{label} ", pointer(focused)))
+        .border_style(focus_style(focused));
+    let message_area = block.inner(message);
+    frame.render_widget(block, message);
+    frame.render_widget(
+        Paragraph::new(input_lines(&form.message, focused, message_area)),
         message_area,
-        if commit.message.is_some() {
-            " Commit Message "
-        } else {
-            " Commit Message (replace non-UTF-8) "
-        },
-        &form.message,
-        form.focus == SingleField::Message,
     );
-    render_text_input(
-        frame,
-        date_area,
-        " Date (YYYY-MM-DD) ",
+
+    let [date, time] = Layout::horizontal([Ratio(1, 2); 2]).areas(datetime);
+    render_field(
+        "Date",
         &form.date,
         form.focus == SingleField::Date,
-    );
-    render_text_input(
         frame,
-        time_area,
-        " Time (HH:MM:SS) ",
+        date,
+    );
+    render_field(
+        "Time",
         &form.time,
         form.focus == SingleField::Time,
+        frame,
+        time,
     );
 }
 
-fn render_text_input(frame: &mut Frame, area: Rect, title: &str, input: &TextInput, focused: bool) {
-    let text = if focused {
-        let mut text = input.as_str().to_string();
-        text.insert(input.cursor_byte_index(), '│');
-        Cow::Owned(text)
-    } else {
-        Cow::Borrowed(input.as_str())
-    };
-    let widget = Paragraph::new(text).block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(title)
-            .title_alignment(Alignment::Center)
-            .border_style(focus_style(focused)),
+fn render_field(label: &str, input: &TextInput, focused: bool, frame: &mut Frame, area: Rect) {
+    let label = format!("{}{label} ", pointer(focused));
+    let width = u16::try_from(text::width(&label))
+        .unwrap_or(u16::MAX)
+        .min(area.width);
+    let [label_area, value_area] = Layout::horizontal([Length(width), Fill(1)]).areas(area);
+    frame.render_widget(Line::styled(label, focus_style(focused)), label_area);
+    frame.render_widget(
+        Paragraph::new(input_lines(input, focused, value_area)),
+        value_area,
     );
-    frame.render_widget(widget, area);
+}
+
+fn input_lines(input: &TextInput, focused: bool, area: Rect) -> Vec<Line<'static>> {
+    let width = usize::from(area.width);
+    let height = usize::from(area.height);
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let before = &input.as_str()[..input.cursor_byte_index()];
+    let cursor_row = before.bytes().filter(|&byte| byte == b'\n').count();
+    let cursor_prefix = before.rsplit('\n').next().unwrap_or_default();
+    let cursor_column = text::width(&text::display(cursor_prefix));
+    let first_row = if focused {
+        cursor_row.saturating_sub(height - 1)
+    } else {
+        0
+    };
+
+    input
+        .as_str()
+        .split('\n')
+        .enumerate()
+        .skip(first_row)
+        .take(height)
+        .map(|(index, line)| {
+            if focused && index == cursor_row {
+                let (before, after) = line.split_at(cursor_prefix.len());
+                let start = (cursor_column + 1).saturating_sub(width);
+                let mut content =
+                    text::window(&text::display(before), start, cursor_column - start);
+                content.push('▏');
+                content.push_str(&text::window(
+                    &text::display(after),
+                    0,
+                    width - (cursor_column - start) - 1,
+                ));
+                Line::from(content)
+            } else {
+                Line::from(text::window(&text::display(line), 0, width))
+            }
+        })
+        .collect()
+}
+
+fn pointer(focused: bool) -> char {
+    if focused { '>' } else { ' ' }
 }
 
 fn focus_style(focused: bool) -> Style {

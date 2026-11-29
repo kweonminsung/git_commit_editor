@@ -56,6 +56,38 @@ empty_repository() {
     assert_git '' for-each-ref
 }
 
+paste_message() {
+    local tip_oid
+    commit tip.txt 'original' '2025-01-01T00:00:00+00:00'
+    tip_oid=$(git rev-parse HEAD)
+
+    run_editor paste_message "$tip_oid"
+
+    assert_git $'original pasted subject\n\n한글 body' show -s --format=%B main
+}
+
+narrow_confirm() {
+    local original signed objects
+    commit tip.txt 'signed message' '2025-01-01T00:00:00+00:00'
+    original=$(git rev-parse HEAD)
+    signed=$(git cat-file commit HEAD | awk '
+        /^$/ && !body {
+            print "gpgsig -----BEGIN PGP SIGNATURE-----"
+            print " test fixture"
+            print " -----END PGP SIGNATURE-----"
+            body = 1
+        }
+        { print }
+    ' | git hash-object -w -t commit --stdin)
+    git update-ref refs/heads/main "$signed" "$original"
+    objects=$(git_object_ids)
+
+    run_editor narrow_confirm "$signed"
+
+    assert_git "$signed" rev-parse main
+    assert_equal "$objects" "$(git_object_ids)" 'Git objects after cancelling in a narrow terminal'
+}
+
 single_message() {
     local root_oid root_tree root_identities tip_tree
     commit root.txt 'root commit' '2025-01-01T01:00:00+01:00' '2024-12-31T19:00:00-05:00'

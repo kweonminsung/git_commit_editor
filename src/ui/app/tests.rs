@@ -7,6 +7,7 @@ fn commit(id: u8, message: &str) -> CommitDetail {
     let date = DateTime::<Utc>::from_timestamp(1_000_000_000, 0).unwrap();
     CommitDetail {
         id: Oid::from_bytes(&[id; 20]).unwrap(),
+        branch_names: Vec::new(),
         message: Some(message.into()),
         committer_date: date,
         author_timestamp: date.timestamp(),
@@ -98,7 +99,7 @@ fn dialogs_consume_escape_and_enter_before_the_editor() {
 fn edit_menu_only_cycles_applicable_modes() {
     assert!(EditMenu::new(0).is_none());
     let mut menu = EditMenu::new(2).unwrap();
-    assert!(!menu.allows(EditChoice::Single));
+    assert_eq!(menu.choices(), &[EditChoice::Message, EditChoice::Date]);
     assert_eq!(menu.selected(), EditChoice::Message);
     menu.move_selection(KeyCode::Up);
     assert_eq!(menu.selected(), EditChoice::Date);
@@ -131,8 +132,8 @@ fn list_home_and_end_follow_the_current_mode() {
                 form: DateForm::default(),
                 focus: PaneFocus::List,
             },
-            1,
-            1,
+            0,
+            2,
         ),
     ];
     for (mode, first, last) in modes {
