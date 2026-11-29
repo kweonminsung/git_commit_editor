@@ -5,19 +5,19 @@ mod types;
 
 use std::io;
 
-use git2::Repository;
+use gitedit::{CommitDetail, Repository};
 use ratatui::crossterm::{
     event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind},
     execute, terminal,
 };
 
-use crate::{error::Error, git};
+use crate::error::Error;
 use app::{Action, App};
 use types::{CommitItem, Mode};
 
 pub fn run(repository: &Repository) -> Result<(), Error> {
     let mut app = App::default();
-    app.set_commits(git::get_commits(repository)?);
+    app.set_commits(load_commits(repository)?);
     let mut terminal = ratatui::try_init().map_err(|source| {
         // Initialization may fail after enabling raw mode.
         if matches!(terminal::is_raw_mode_enabled(), Ok(true)) {
@@ -59,19 +59,31 @@ pub fn run(repository: &Repository) -> Result<(), Error> {
             Some(Action::Quit) => break,
             Some(Action::Prepare(edits)) => {
                 let edit_count = edits.len();
-                match git::RewritePlan::prepare(repository, edits) {
+                match repository.prepare_rewrite(edits) {
                     Ok(plan) => app.confirm_rewrite(plan, edit_count),
                     Err(error) => app.show_alert(error.to_string()),
                 }
             }
-            Some(Action::Apply(plan)) => match plan.apply(repository) {
-                Ok(()) => app.finish_rewrite(git::get_commits(repository)),
+            Some(Action::Apply(plan)) => match plan.apply() {
+                Ok(()) => app.finish_rewrite(load_commits(repository)),
                 Err(error) => app.show_alert(format!("Failed to apply changes: {error}")),
             },
             None => {}
         }
     }
     Ok(())
+}
+
+fn load_commits(repository: &Repository) -> Result<Vec<CommitDetail>, Error> {
+    let mut commits = repository.commits()?;
+    for commit in &mut commits {
+        if let Some(message) = &mut commit.message {
+            message.truncate(message.trim_end_matches('\n').len());
+            let leading_newlines = message.len() - message.trim_start_matches('\n').len();
+            message.replace_range(..leading_newlines, "");
+        }
+    }
+    Ok(commits)
 }
 
 struct RestoreTerminal;

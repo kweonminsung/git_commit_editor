@@ -1,11 +1,10 @@
 use std::borrow::Cow;
 
 use chrono::{DateTime, Months, NaiveDateTime, ParseError, TimeDelta, Timelike, Utc};
+use gitedit::{CommitDates, CommitDetail, CommitEdit};
 use ratatui::crossterm::event::KeyCode;
 use regex::{NoExpand, Regex, RegexBuilder};
 use unicode_segmentation::UnicodeSegmentation;
-
-use crate::git::{CommitDates, CommitDetail, CommitEdit};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum EditError {
@@ -363,8 +362,6 @@ fn cycle(index: usize, len: usize, backwards: bool) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use git2::Oid;
-
     use super::*;
 
     #[test]
@@ -409,7 +406,7 @@ mod tests {
     fn single_commit_requires_input_to_replace_an_unavailable_message() {
         let date = DateTime::from_timestamp(1_000_000_000, 0).unwrap();
         let commit = CommitDetail {
-            id: Oid::zero(),
+            id: "0".repeat(40).parse().unwrap(),
             branch_names: Vec::new(),
             committer_date: date,
             author_timestamp: date.timestamp(),
@@ -430,7 +427,7 @@ mod tests {
             .unwrap()
             .to_utc();
         let commit = CommitDetail {
-            id: Oid::zero(),
+            id: "0".repeat(40).parse().unwrap(),
             branch_names: Vec::new(),
             committer_date: committer,
             author_timestamp: author.timestamp(),
@@ -459,7 +456,7 @@ mod tests {
         let commit = |input| {
             let date = date(input);
             CommitDetail {
-                id: Oid::zero(),
+                id: "0".repeat(40).parse().unwrap(),
                 branch_names: Vec::new(),
                 message: Some(String::new()),
                 committer_date: date,

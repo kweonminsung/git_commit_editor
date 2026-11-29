@@ -2,7 +2,6 @@ use std::process;
 
 mod cli;
 mod error;
-mod git;
 mod ui;
 
 fn main() {

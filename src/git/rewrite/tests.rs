@@ -8,7 +8,7 @@ use std::{
 use chrono::DateTime;
 use git2::{Commit, RepositoryInitOptions, Signature, Time};
 
-use crate::git::CommitDates;
+use crate::CommitDates;
 
 use super::*;
 
@@ -104,7 +104,7 @@ fn read_tip_commit<'repository>(
 
 fn edit_message(id: Oid, message: &str) -> CommitEdit {
     CommitEdit {
-        id,
+        id: CommitId(id),
         message: Some(message.into()),
         dates: None,
     }
@@ -140,7 +140,7 @@ fn rewrites_parents_before_children_with_equal_or_reversed_timestamps() {
                 .iter()
                 .all(|(id, _)| !repository.odb().unwrap().exists(*id))
         );
-        plan.apply(repository).unwrap();
+        plan.apply().unwrap();
 
         let new_child = read_tip_commit(repository, "HEAD");
         let new_parent = new_child.parent(0).unwrap();
@@ -177,8 +177,8 @@ fn preserves_merge_parents_and_unrelated_signed_tip() {
     set_branch_tip(repository, "refs/heads/unrelated", unrelated);
 
     let plan = RewritePlan::prepare(repository, vec![edit_message(left, "edited left")]).unwrap();
-    assert_eq!(plan.signatures_removed, 1);
-    plan.apply(repository).unwrap();
+    assert_eq!(plan.signatures_removed(), 1);
+    plan.apply().unwrap();
 
     let new_merge = read_tip_commit(repository, "HEAD");
     let new_left = read_tip_commit(repository, "refs/heads/left");
@@ -215,7 +215,7 @@ fn aborts_all_ref_updates_if_a_branch_moved_after_preparing() {
 
     let plan = RewritePlan::prepare(repository, vec![edit_message(root, "edited root")]).unwrap();
     set_branch_tip(repository, "refs/heads/side", external);
-    assert!(plan.apply(repository).is_err());
+    assert!(matches!(plan.apply(), Err(Error::UpdateBranches(_))));
     assert_eq!(read_tip_commit(repository, "refs/heads/main").id(), root);
     assert_eq!(
         read_tip_commit(repository, "refs/heads/side").id(),
@@ -234,7 +234,7 @@ fn aborts_all_ref_updates_if_a_branch_is_locked() {
 
     let plan = RewritePlan::prepare(repository, vec![edit_message(root, "edited root")]).unwrap();
     fs::write(repository.path().join("refs/heads/side.lock"), b"").unwrap();
-    assert!(plan.apply(repository).is_err());
+    assert!(matches!(plan.apply(), Err(Error::UpdateBranches(_))));
     assert_eq!(read_tip_commit(repository, "refs/heads/main").id(), root);
     assert_eq!(read_tip_commit(repository, "refs/heads/side").id(), side);
 }
@@ -248,7 +248,7 @@ fn keeps_metadata_for_a_message_edit_and_preserves_offsets_for_a_date_edit() {
 
     RewritePlan::prepare(repository, vec![edit_message(original_oid, "two words")])
         .unwrap()
-        .apply(repository)
+        .apply()
         .unwrap();
     let original_commit = repository.find_commit(original_oid).unwrap();
     let edited = read_tip_commit(repository, "HEAD");
@@ -263,13 +263,13 @@ fn keeps_metadata_for_a_message_edit_and_preserves_offsets_for_a_date_edit() {
         committer: DateTime::from_timestamp(1800, 0).unwrap(),
     };
     let edit = CommitEdit {
-        id: edited.id(),
+        id: CommitId(edited.id()),
         message: None,
         dates: Some(dates),
     };
     RewritePlan::prepare(repository, vec![edit])
         .unwrap()
-        .apply(repository)
+        .apply()
         .unwrap();
     let dated = read_tip_commit(repository, "HEAD");
     assert_eq!(dated.author().when(), Time::new(1300, -300));
@@ -294,13 +294,16 @@ fn preserves_original_bytes_in_a_rewritten_descendant() {
     let child = odb.write(ObjectType::Commit, &raw).unwrap();
     set_branch_tip(repository, "refs/heads/main", child);
 
-    let commits = git::get_commits(repository).unwrap();
-    assert_eq!(commits.last().unwrap().id, child);
+    let commits = crate::Repository::open(&fixture.path)
+        .unwrap()
+        .commits()
+        .unwrap();
+    assert_eq!(commits.last().unwrap().id, CommitId(child));
     assert_eq!(commits.last().unwrap().message, None);
 
     RewritePlan::prepare(repository, vec![edit_message(root, "edited root")])
         .unwrap()
-        .apply(repository)
+        .apply()
         .unwrap();
     let new_head = read_tip_commit(repository, "HEAD");
     let new_parent = new_head.parent_id(0).unwrap().to_string();
@@ -318,6 +321,6 @@ fn treats_an_identical_signed_edit_as_a_noop() {
 
     let plan = RewritePlan::prepare(repository, vec![edit_message(old, "same")]).unwrap();
     assert!(plan.is_empty());
-    assert_eq!(plan.signatures_removed, 0);
+    assert_eq!(plan.signatures_removed(), 0);
     assert_eq!(read_tip_commit(repository, "HEAD").id(), old);
 }

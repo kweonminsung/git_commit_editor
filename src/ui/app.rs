@@ -1,3 +1,4 @@
+use gitedit::{CommitDetail, CommitEdit, RewritePlan};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{
@@ -6,16 +7,18 @@ use super::{
     types::PaneFocus,
 };
 use crate::error::Error;
-use crate::git::{CommitDetail, CommitEdit, RewritePlan};
 
 #[cfg(test)]
 mod tests;
 
 #[derive(Debug)]
-pub(super) enum Dialog {
+pub(super) enum Dialog<'repository> {
     EditMode(EditMenu),
     Alert(String),
-    Confirm { plan: RewritePlan, message: String },
+    Confirm {
+        plan: RewritePlan<'repository>,
+        message: String,
+    },
     Help,
 }
 
@@ -63,16 +66,16 @@ impl EditMenu {
     }
 }
 
-pub(super) enum Action {
+pub(super) enum Action<'repository> {
     Prepare(Vec<CommitEdit>),
-    Apply(RewritePlan),
+    Apply(RewritePlan<'repository>),
     Quit,
 }
 
 #[derive(Debug, Default)]
-pub(super) struct App {
+pub(super) struct App<'repository> {
     pub(super) mode: Mode,
-    pub(super) dialog: Option<Dialog>,
+    pub(super) dialog: Option<Dialog<'repository>>,
     pub(super) dialog_scroll: usize,
     pub(super) status: Option<String>,
     pub(super) list_row: usize,
@@ -83,7 +86,7 @@ pub(super) struct App {
     pub(super) message_form: MessageForm,
 }
 
-impl App {
+impl<'repository> App<'repository> {
     pub(super) fn set_commits(&mut self, commits: Vec<CommitDetail>) {
         self.commit_items = commits
             .into_iter()
@@ -97,7 +100,7 @@ impl App {
         self.list_column = 0;
     }
 
-    pub(super) fn handle_key(&mut self, key: KeyEvent) -> Option<Action> {
+    pub(super) fn handle_key(&mut self, key: KeyEvent) -> Option<Action<'repository>> {
         if let Some(dialog) = self.dialog.take() {
             return self.handle_dialog_key(dialog, key);
         }
@@ -164,7 +167,11 @@ impl App {
         None
     }
 
-    fn handle_dialog_key(&mut self, dialog: Dialog, key: KeyEvent) -> Option<Action> {
+    fn handle_dialog_key(
+        &mut self,
+        dialog: Dialog<'repository>,
+        key: KeyEvent,
+    ) -> Option<Action<'repository>> {
         if is_cancel_key(key) {
             return None;
         }
@@ -330,7 +337,7 @@ impl App {
         Ok(edits)
     }
 
-    pub(super) fn confirm_rewrite(&mut self, plan: RewritePlan, edit_count: usize) {
+    pub(super) fn confirm_rewrite(&mut self, plan: RewritePlan<'repository>, edit_count: usize) {
         if plan.is_empty() {
             self.show_alert("No changes to apply.".into());
             return;

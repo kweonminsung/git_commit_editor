@@ -12,7 +12,7 @@ use crate::ui::{
     app::{Dialog, EditChoice, EditMenu},
 };
 
-pub(super) fn render(app: &App, frame: &mut Frame) -> usize {
+pub(super) fn render(app: &App<'_>, frame: &mut Frame) -> usize {
     let scroll = app.dialog_scroll;
     match &app.dialog {
         Some(Dialog::EditMode(menu)) => render_menu(frame, menu),
@@ -26,7 +26,7 @@ pub(super) fn render(app: &App, frame: &mut Frame) -> usize {
         Some(Dialog::Confirm { plan, message }) => {
             let commits = plan.commit_count();
             let branches = plan.branch_count();
-            let signatures = plan.signatures_removed;
+            let signatures = plan.signatures_removed();
             let mut lines = vec![
                 Line::from(message.as_str()),
                 Line::from(format!("{} rewritten", count(commits, "commit", "commits"))),

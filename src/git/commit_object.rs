@@ -3,8 +3,7 @@ use std::{collections::HashMap, io::Write, str};
 use chrono::{DateTime, Utc};
 use git2::{Commit, Odb, Oid};
 
-use super::CommitEdit;
-use crate::error::Error;
+use super::{CommitEdit, Error};
 
 pub(super) fn rewrite(
     commit: &Commit<'_>,
@@ -30,7 +29,9 @@ pub(super) fn rewrite(
     let separator = original
         .windows(2)
         .position(|bytes| bytes == b"\n\n")
-        .ok_or_else(|| Error::Git("Commit headers are missing a message separator.".into()))?;
+        .ok_or(Error::MalformedCommit(
+            "Commit headers are missing a message separator.",
+        ))?;
     let (headers, original_message) = original.split_at(separator + 2);
     let (mut message, dates) = edit.map_or((None, None), |edit| (edit.message, edit.dates));
     if let Some(message) = &mut message
@@ -86,8 +87,8 @@ fn find_replacement_parent(
     let Some(parent_bytes) = line.strip_prefix(prefix) else {
         return Ok(None);
     };
-    let parent_text = str::from_utf8(parent_bytes.trim_ascii_end())
-        .map_err(|error| Error::Git(format!("Invalid parent ID: {error}")))?;
+    let parent_text =
+        str::from_utf8(parent_bytes.trim_ascii_end()).map_err(Error::InvalidParentId)?;
     let parent_oid = Oid::from_str(parent_text)?;
     Ok(replacements.get(&parent_oid).copied())
 }
@@ -102,10 +103,13 @@ fn write_identity_date(
         .enumerate()
         .rev()
         .filter_map(|(index, &byte)| (byte == b' ').then_some(index));
-    let (offset_start, timestamp_separator) = spaces
-        .next()
-        .zip(spaces.next())
-        .ok_or_else(|| Error::Git("Invalid author or committer timestamp.".into()))?;
+    let (offset_start, timestamp_separator) =
+        spaces
+            .next()
+            .zip(spaces.next())
+            .ok_or(Error::MalformedCommit(
+                "Invalid author or committer timestamp.",
+            ))?;
     output.extend_from_slice(&line[..=timestamp_separator]);
     output.extend_from_slice(date.timestamp().to_string().as_bytes());
     output.extend_from_slice(&line[offset_start..]);

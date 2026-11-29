@@ -1,5 +1,6 @@
+use gitedit::CommitDetail;
+
 use super::forms::{DateForm, SingleCommitForm};
-use crate::git::CommitDetail;
 
 #[derive(Debug, Default)]
 pub(super) enum Mode {

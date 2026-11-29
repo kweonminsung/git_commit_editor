@@ -22,6 +22,7 @@ also need Bash and Expect on Linux or macOS.
 ```bash
 cargo fmt --all --check
 cargo test --locked
+cargo test --locked --no-default-features
 cargo clippy --locked --all-targets -- -D warnings
 bash tests/e2e/run_e2e_test.sh
 ```
@@ -32,3 +33,4 @@ The [CI workflow](../.github/workflows/ci.yml) runs the same checks on Linux
 and macOS.
 
 See the [release packaging guide](RELEASE.md) for distributable archives.
+See the [Rust library guide](../docs/lib.md) for the public API.

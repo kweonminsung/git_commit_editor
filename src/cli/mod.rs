@@ -1,9 +1,9 @@
 use std::fs;
 
 use clap::Parser;
-use git2::Repository;
+use gitedit::Repository;
 
-use crate::{error::Error, git};
+use crate::error::Error;
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -26,7 +26,7 @@ pub fn execute() -> Result<Repository, Error> {
     };
 
     verify_path(path)?;
-    git::open_repository(path)
+    Ok(Repository::open(path)?)
 }
 
 fn verify_path(path: &str) -> Result<(), Error> {

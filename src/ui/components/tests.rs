@@ -1,9 +1,8 @@
 use chrono::{DateTime, Utc};
-use git2::Oid;
+use gitedit::CommitDetail;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 
 use super::*;
-use crate::git::CommitDetail;
 use crate::ui::{
     app::Dialog,
     forms::{MessageField, SingleCommitForm},
@@ -12,7 +11,7 @@ use crate::ui::{
 fn commit(id: u8, message: &str) -> CommitDetail {
     let date = DateTime::<Utc>::from_timestamp(1_000_000_000, 0).unwrap();
     CommitDetail {
-        id: Oid::from_bytes(&[id; 20]).unwrap(),
+        id: format!("{id:02x}").repeat(20).parse().unwrap(),
         branch_names: Vec::new(),
         message: Some(message.into()),
         committer_date: date,
@@ -20,7 +19,7 @@ fn commit(id: u8, message: &str) -> CommitDetail {
     }
 }
 
-fn screen(app: &App, columns: u16, rows: u16) -> (String, DrawState) {
+fn screen(app: &App<'_>, columns: u16, rows: u16) -> (String, DrawState) {
     let mut terminal = Terminal::new(TestBackend::new(columns, rows)).unwrap();
     let mut state = None;
     terminal

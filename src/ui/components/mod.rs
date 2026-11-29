@@ -32,7 +32,7 @@ pub(super) struct DrawState {
     pub(super) dialog_max_scroll: usize,
 }
 
-pub(super) fn draw(app: &App, frame: &mut Frame) -> DrawState {
+pub(super) fn draw(app: &App<'_>, frame: &mut Frame) -> DrawState {
     let area = frame.area();
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         let message = format!("Terminal too small.\nNeed {MIN_WIDTH}×{MIN_HEIGHT}.\nEsc to quit.");
@@ -125,7 +125,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame) -> DrawState {
     }
 }
 
-fn render_details(app: &App, frame: &mut Frame, area: Rect) {
+fn render_details(app: &App<'_>, frame: &mut Frame, area: Rect) {
     let details = if let Some(status) = &app.status {
         status.clone()
     } else if let Some(item) = app.commit_items.get(app.list_row) {

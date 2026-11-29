@@ -1,6 +1,6 @@
 # gitedit
 
-`gitedit` is a terminal app for editing commit messages and dates in local Git
+Lightweight TUI Git commit editor. Edit commit messages and dates in local Git
 history.
 
 ## Download
@@ -15,6 +15,12 @@ changes requires Git on your `PATH`.
 ```
 
 Omit the path when running from the repository you want to edit.
+
+## Use as a Rust library
+
+The `gitedit` crate can list commits, preview a rewrite, and apply message or
+date edits. Use `default-features = false` to build only the library. See the
+[Rust usage example](docs/lib.md).
 
 ## Usage
 

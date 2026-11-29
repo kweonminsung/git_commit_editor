@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use chrono::{DateTime, Utc};
+use gitedit::CommitDetail;
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint::Ratio, Layout, Rect},
@@ -10,7 +11,6 @@ use ratatui::{
 };
 
 use super::{ListScroll, text};
-use crate::git::CommitDetail;
 use crate::ui::{
     App, Mode,
     forms::{DateForm, MessageFilter},
@@ -35,7 +35,7 @@ struct Row {
 }
 
 pub(super) fn render(
-    app: &App,
+    app: &App<'_>,
     frame: &mut Frame,
     area: Rect,
     preview: Option<Preview<'_>>,

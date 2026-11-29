@@ -5,7 +5,7 @@ use std::{
 
 use git2::{BranchType, Oid, Repository};
 
-use crate::error::Error;
+use super::Error;
 
 #[derive(Debug)]
 pub(super) struct BranchTip {
@@ -74,9 +74,9 @@ pub(super) fn update(repository: &Repository, references: &[ReferenceUpdate]) ->
         .spawn()
         .map_err(|source| {
             if source.kind() == io::ErrorKind::NotFound {
-                Error::Git("Saving requires Git (git must be on PATH).".into())
+                Error::GitExecutableMissing
             } else {
-                Error::GitIo {
+                Error::Io {
                     operation: "Failed to start git update-ref",
                     source,
                 }
@@ -85,18 +85,15 @@ pub(super) fn update(repository: &Repository, references: &[ReferenceUpdate]) ->
     let mut stdin = child.stdin.take().expect("Git stdin was piped");
     let write_result = stdin.write_all(&input);
     drop(stdin);
-    let output = child.wait_with_output().map_err(|source| Error::GitIo {
+    let output = child.wait_with_output().map_err(|source| Error::Io {
         operation: "Failed to wait for git update-ref",
         source,
     })?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
-        return Err(Error::Git(format!(
-            "Could not update branches: {}",
-            error.trim()
-        )));
+        return Err(Error::UpdateBranches(error.trim().to_owned()));
     }
-    write_result.map_err(|source| Error::GitIo {
+    write_result.map_err(|source| Error::Io {
         operation: "Failed to send ref updates to Git",
         source,
     })
