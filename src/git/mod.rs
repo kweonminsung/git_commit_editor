@@ -1,18 +1,34 @@
 use chrono::{DateTime, Utc};
-use git2::{BranchType, Oid, Repository, Revwalk, Sort};
+use git2::{Oid, Repository, Revwalk, Sort};
 
 use crate::error::Error;
 
+mod commit_object;
+mod references;
 mod rewrite;
 
-pub use rewrite::{CommitDates, CommitEdit, RewritePlan};
+use references::BranchTip;
+pub use rewrite::RewritePlan;
+
+pub struct CommitEdit {
+    pub id: Oid,
+    pub message: Option<String>,
+    pub dates: Option<CommitDates>,
+}
+
+#[derive(Clone, Copy)]
+pub struct CommitDates {
+    pub author: DateTime<Utc>,
+    pub committer: DateTime<Utc>,
+}
 
 #[derive(Debug, Clone)]
 pub struct CommitDetail {
     pub id: Oid,
-    pub date: DateTime<Utc>,
+    pub committer_date: DateTime<Utc>,
     pub author_timestamp: i64,
-    pub message: String,
+    /// A message available to the UTF-8 editor.
+    pub message: Option<String>,
 }
 
 pub fn open_repository(path: &str) -> Result<Repository, Error> {
@@ -23,48 +39,29 @@ pub fn open_repository(path: &str) -> Result<Repository, Error> {
 }
 
 pub fn get_commits(repository: &Repository) -> Result<Vec<CommitDetail>, Error> {
-    let branches = list_local_branch_tips(repository)?;
+    let branches = references::list_local_branch_tips(repository)?;
     let mut commits = Vec::new();
 
     for oid in walk_commits(repository, &branches)? {
         let oid = oid?;
         let commit = repository.find_commit(oid)?;
-        let date = DateTime::from_timestamp(commit.time().seconds(), 0)
+        let committer_date = DateTime::from_timestamp(commit.time().seconds(), 0)
             .ok_or_else(|| Error::Git(format!("Invalid timestamp for commit {oid}")))?;
+        let is_utf8 = commit.message_encoding().is_none_or(|encoding| {
+            encoding.eq_ignore_ascii_case("UTF-8") || encoding.eq_ignore_ascii_case("UTF8")
+        });
         commits.push(CommitDetail {
             id: oid,
-            date,
+            committer_date,
             author_timestamp: commit.author().when().seconds(),
-            message: commit
-                .message()
-                .unwrap_or("<no message>")
-                .trim_end_matches('\n')
-                .to_string(),
+            message: is_utf8
+                .then(|| commit.message())
+                .flatten()
+                .map(|message| message.trim_end_matches('\n').to_string()),
         });
     }
 
     Ok(commits)
-}
-
-#[derive(Debug)]
-struct BranchTip {
-    name: Vec<u8>,
-    oid: Oid,
-}
-
-fn list_local_branch_tips(repository: &Repository) -> Result<Vec<BranchTip>, Error> {
-    let mut tips = Vec::new();
-    for branch in repository.branches(Some(BranchType::Local))? {
-        let (branch, _) = branch?;
-        let reference = branch.get();
-        if let Some(oid) = reference.target() {
-            tips.push(BranchTip {
-                name: reference.name_bytes().to_vec(),
-                oid,
-            });
-        }
-    }
-    Ok(tips)
 }
 
 fn walk_commits<'repository>(

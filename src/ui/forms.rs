@@ -1,11 +1,22 @@
 use std::borrow::Cow;
 
-use chrono::{DateTime, Months, NaiveDateTime, TimeDelta, Timelike, Utc};
+use chrono::{DateTime, Months, NaiveDateTime, ParseError, TimeDelta, Timelike, Utc};
 use crossterm::event::KeyCode;
 use regex::{NoExpand, Regex, RegexBuilder};
 
-use crate::error::Error;
 use crate::git::{CommitDates, CommitDetail, CommitEdit};
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum EditError {
+    #[error("Invalid date/time: {0}")]
+    InvalidDate(#[from] ParseError),
+    #[error("Git timestamps cannot store leap seconds.")]
+    LeapSecond,
+    #[error("Invalid search pattern: {0}")]
+    InvalidPattern(#[from] regex::Error),
+    #[error("Date adjustment is out of range.")]
+    DateOutOfRange,
+}
 
 #[derive(Debug, Default)]
 pub(super) struct TextInput {
@@ -21,13 +32,8 @@ impl TextInput {
         }
     }
 
-    pub(super) fn display(&self, focused: bool) -> Cow<'_, str> {
-        if !focused {
-            return Cow::Borrowed(&self.text);
-        }
-        let mut text = self.text.clone();
-        text.insert(self.cursor_byte_index(), '│');
-        Cow::Owned(text)
+    pub(super) fn as_str(&self) -> &str {
+        &self.text
     }
 
     fn handle_key(&mut self, key: KeyCode) {
@@ -54,7 +60,7 @@ impl TextInput {
         }
     }
 
-    fn cursor_byte_index(&self) -> usize {
+    pub(super) fn cursor_byte_index(&self) -> usize {
         self.text
             .char_indices()
             .nth(self.cursor)
@@ -81,9 +87,9 @@ pub(super) struct SingleCommitForm {
 impl SingleCommitForm {
     pub(super) fn new(commit: CommitDetail) -> Self {
         Self {
-            message: TextInput::new(commit.message.clone()),
-            date: TextInput::new(commit.date.format("%Y-%m-%d").to_string()),
-            time: TextInput::new(commit.date.format("%H:%M:%S").to_string()),
+            message: TextInput::new(commit.message.as_deref().unwrap_or_default().to_string()),
+            date: TextInput::new(commit.committer_date.format("%Y-%m-%d").to_string()),
+            time: TextInput::new(commit.committer_date.format("%H:%M:%S").to_string()),
             commit,
             focus: SingleField::Message,
         }
@@ -107,21 +113,18 @@ impl SingleCommitForm {
         }
     }
 
-    pub(super) fn prepare_edit(&self) -> Result<Option<CommitEdit>, Error> {
+    pub(super) fn prepare_edit(&self) -> Result<Option<CommitEdit>, EditError> {
         let input = format!("{} {}", self.date.text, self.time.text);
-        let date = NaiveDateTime::parse_from_str(&input, "%Y-%m-%d %H:%M:%S")
-            .map_err(|error| Error::Git(format!("Invalid date/time: {error}")))?
-            .and_utc();
+        let date = NaiveDateTime::parse_from_str(&input, "%Y-%m-%d %H:%M:%S")?.and_utc();
         if date.nanosecond() >= 1_000_000_000 {
-            return Err(Error::Git(
-                "Git timestamps cannot store leap seconds.".into(),
-            ));
+            return Err(EditError::LeapSecond);
         }
-        let dates = (date != self.commit.date).then_some(CommitDates {
+        let dates = (date != self.commit.committer_date).then_some(CommitDates {
             author: date,
             committer: date,
         });
-        let message = (self.message.text != self.commit.message).then(|| self.message.text.clone());
+        let original = self.commit.message.as_deref().unwrap_or_default();
+        let message = (self.message.text != original).then(|| self.message.text.clone());
         Ok(
             (message.is_some() || dates.is_some()).then_some(CommitEdit {
                 id: self.commit.id,
@@ -178,7 +181,7 @@ impl MessageForm {
         }
     }
 
-    pub(super) fn compile_regex(&self) -> Result<Option<Regex>, Error> {
+    pub(super) fn compile_filter(&self) -> Result<Option<MessageFilter<'_>>, EditError> {
         if self.before.text.is_empty() {
             return Ok(None);
         }
@@ -188,20 +191,35 @@ impl MessageForm {
         } else {
             Cow::Owned(regex::escape(&self.before.text))
         };
-        RegexBuilder::new(&pattern)
+        let regex = RegexBuilder::new(&pattern)
             .case_insensitive(!self.case_sensitive)
-            .build()
-            .map(Some)
-            .map_err(|error| Error::Git(format!("Invalid search pattern: {error}")))
+            .build()?;
+        Ok(Some(MessageFilter {
+            regex,
+            replacement: self.after.as_str(),
+            expand_captures: self.use_regex,
+            limit: usize::from(!self.search_all),
+        }))
     }
+}
 
-    pub(super) fn replace<'a>(&self, regex: &Regex, message: &'a str) -> Cow<'a, str> {
-        let limit = usize::from(!self.search_all);
-        if self.use_regex {
-            regex.replacen(message, limit, self.after.text.as_str())
+pub(super) struct MessageFilter<'a> {
+    regex: Regex,
+    replacement: &'a str,
+    expand_captures: bool,
+    limit: usize,
+}
+
+impl MessageFilter<'_> {
+    pub(super) fn changed_message<'a>(&self, message: Option<&'a str>) -> Option<Cow<'a, str>> {
+        let message = message?;
+        let replacement = if self.expand_captures {
+            self.regex.replacen(message, self.limit, self.replacement)
         } else {
-            regex.replacen(message, limit, NoExpand(&self.after.text))
-        }
+            self.regex
+                .replacen(message, self.limit, NoExpand(self.replacement))
+        };
+        (replacement != message).then_some(replacement)
     }
 }
 
@@ -231,7 +249,10 @@ impl DateForm {
             .map(|(index, (label, value))| (label, value, index == self.focus))
     }
 
-    pub(super) fn adjusted_dates(&self, commit: &CommitDetail) -> Result<CommitDates, Error> {
+    pub(super) fn changed_dates(
+        &self,
+        commit: &CommitDetail,
+    ) -> Result<Option<CommitDates>, EditError> {
         let [years, months, days, hours, minutes, seconds] = self.adjustments.map(i64::from);
         let months = years * 12 + months;
         let seconds = days * 86_400 + hours * 3_600 + minutes * 60 + seconds;
@@ -246,11 +267,13 @@ impl DateForm {
         };
 
         let author = DateTime::from_timestamp(commit.author_timestamp, 0).and_then(adjust);
-        let committer = adjust(commit.date);
-        match (author, committer) {
-            (Some(author), Some(committer)) => Ok(CommitDates { author, committer }),
-            _ => Err(Error::Git("Date adjustment is out of range.".into())),
-        }
+        let committer = adjust(commit.committer_date);
+        let (Some(author), Some(committer)) = (author, committer) else {
+            return Err(EditError::DateOutOfRange);
+        };
+        let changed =
+            author.timestamp() != commit.author_timestamp || committer != commit.committer_date;
+        Ok(changed.then_some(CommitDates { author, committer }))
     }
 }
 
@@ -272,16 +295,79 @@ mod tests {
             after: TextInput::new("$1".into()),
             ..MessageForm::default()
         };
-        let regex = form.compile_regex().unwrap().unwrap();
-        assert_eq!(form.replace(&regex, "İfix FIX"), "İ$1 FIX");
+        let filter = form.compile_filter().unwrap().unwrap();
+        assert_eq!(filter.changed_message(Some("İfix FIX")).unwrap(), "İ$1 FIX");
         form.search_all = true;
-        assert_eq!(form.replace(&regex, "İfix FIX"), "İ$1 $1");
+        let filter = form.compile_filter().unwrap().unwrap();
+        assert_eq!(filter.changed_message(Some("İfix FIX")).unwrap(), "İ$1 $1");
 
         form.use_regex = true;
         form.before = TextInput::new("(fix)".into());
         form.after = TextInput::new("<$1>".into());
-        let regex = form.compile_regex().unwrap().unwrap();
-        assert_eq!(form.replace(&regex, "İfix FIX"), "İ<fix> <FIX>");
+        let filter = form.compile_filter().unwrap().unwrap();
+        assert_eq!(
+            filter.changed_message(Some("İfix FIX")).unwrap(),
+            "İ<fix> <FIX>"
+        );
+    }
+
+    #[test]
+    fn message_filter_only_matches_available_commit_text() {
+        let form = MessageForm {
+            before: TextInput::new("message".into()),
+            after: TextInput::new("changed".into()),
+            ..MessageForm::default()
+        };
+        let filter = form.compile_filter().unwrap().unwrap();
+        assert!(filter.changed_message(None).is_none());
+        assert_eq!(
+            filter.changed_message(Some("actual message")).as_deref(),
+            Some("actual changed")
+        );
+    }
+
+    #[test]
+    fn single_commit_requires_input_to_replace_an_unavailable_message() {
+        let date = DateTime::from_timestamp(1_000_000_000, 0).unwrap();
+        let commit = CommitDetail {
+            id: Oid::zero(),
+            committer_date: date,
+            author_timestamp: date.timestamp(),
+            message: None,
+        };
+        let mut form = SingleCommitForm::new(commit);
+        assert!(form.prepare_edit().unwrap().is_none());
+        form.handle_key(KeyCode::Char('x'));
+        let edit = form.prepare_edit().unwrap().unwrap();
+        assert_eq!(edit.message.as_deref(), Some("x"));
+        assert!(edit.dates.is_none());
+    }
+
+    #[test]
+    fn date_adjustment_reports_changes_to_the_author_alone() {
+        let author = DateTime::parse_from_rfc3339("2024-01-15T12:00:00Z").unwrap();
+        let committer = DateTime::parse_from_rfc3339("2024-01-31T12:00:00Z")
+            .unwrap()
+            .to_utc();
+        let commit = CommitDetail {
+            id: Oid::zero(),
+            committer_date: committer,
+            author_timestamp: author.timestamp(),
+            message: Some("preview date".into()),
+        };
+        assert!(
+            DateForm::default()
+                .changed_dates(&commit)
+                .unwrap()
+                .is_none()
+        );
+        let form = DateForm {
+            adjustments: [0, 1, -29, 0, 0, 0],
+            ..DateForm::default()
+        };
+        let dates = form.changed_dates(&commit).unwrap().unwrap();
+        assert_eq!(dates.committer, committer);
+        assert_eq!(dates.author.timestamp(), author.timestamp() + 172_800);
     }
 
     #[test]
@@ -293,8 +379,8 @@ mod tests {
             let date = date(input);
             CommitDetail {
                 id: Oid::zero(),
-                message: String::new(),
-                date,
+                message: Some(String::new()),
+                committer_date: date,
                 author_timestamp: date.timestamp(),
             }
         };
@@ -304,23 +390,23 @@ mod tests {
         form.handle_key(KeyCode::Right);
         form.handle_key(KeyCode::Down);
         assert_eq!(
-            form.adjusted_dates(&january).unwrap().committer,
+            form.changed_dates(&january).unwrap().unwrap().committer,
             date("2024-12-15T12:00:00Z")
         );
 
         form.handle_key(KeyCode::Up);
         form.handle_key(KeyCode::Up);
         assert_eq!(
-            form.adjusted_dates(&month_end).unwrap().committer,
+            form.changed_dates(&month_end).unwrap().unwrap().committer,
             date("2024-02-29T12:00:00Z")
         );
         form.handle_key(KeyCode::Right);
         form.handle_key(KeyCode::Up);
         assert_eq!(
-            form.adjusted_dates(&month_end).unwrap().committer,
+            form.changed_dates(&month_end).unwrap().unwrap().committer,
             date("2024-03-01T12:00:00Z")
         );
         form.adjustments[0] = i32::MAX;
-        assert!(form.adjusted_dates(&month_end).is_err());
+        assert!(form.changed_dates(&month_end).is_err());
     }
 }

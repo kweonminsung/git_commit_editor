@@ -32,11 +32,10 @@ pub fn execute() -> Result<Repository, Error> {
 fn verify_path(path: &str) -> Result<(), Error> {
     match fs::exists(path) {
         Ok(true) => Ok(()),
-        Ok(false) => Err(Error::PathNotExists(format!(
-            "The specified path does not exist: {path}"
-        ))),
-        Err(error) => Err(Error::PathNotExists(format!(
-            "Failed to verify path {path}: {error}"
-        ))),
+        Ok(false) => Err(Error::PathNotExists(path.to_string())),
+        Err(source) => Err(Error::PathCheck {
+            path: path.to_string(),
+            source,
+        }),
     }
 }

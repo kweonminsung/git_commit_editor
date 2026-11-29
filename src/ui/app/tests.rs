@@ -7,8 +7,8 @@ fn commit(id: u8, message: &str) -> CommitDetail {
     let date = DateTime::<Utc>::from_timestamp(1_000_000_000, 0).unwrap();
     CommitDetail {
         id: Oid::from_bytes(&[id; 20]).unwrap(),
-        message: message.into(),
-        date,
+        message: Some(message.into()),
+        committer_date: date,
         author_timestamp: date.timestamp(),
     }
 }
@@ -78,7 +78,9 @@ fn dialogs_consume_escape_and_enter_before_the_editor() {
     assert!(app.dialog.is_none());
 
     send_keys(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
-    assert!(matches!(app.dialog, Some(Dialog::EditMode(0))));
+    assert!(
+        matches!(&app.dialog, Some(Dialog::EditMode(menu)) if menu.selected() == EditChoice::Single)
+    );
     send_keys(&mut app, &[KeyCode::Esc]);
     assert!(app.dialog.is_none());
 
@@ -90,6 +92,18 @@ fn dialogs_consume_escape_and_enter_before_the_editor() {
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
         Some(Action::Quit)
     ));
+}
+
+#[test]
+fn edit_menu_only_cycles_applicable_modes() {
+    assert!(EditMenu::new(0).is_none());
+    let mut menu = EditMenu::new(2).unwrap();
+    assert!(!menu.allows(EditChoice::Single));
+    assert_eq!(menu.selected(), EditChoice::Message);
+    menu.move_selection(KeyCode::Up);
+    assert_eq!(menu.selected(), EditChoice::Date);
+    menu.move_selection(KeyCode::Down);
+    assert_eq!(menu.selected(), EditChoice::Message);
 }
 
 #[test]

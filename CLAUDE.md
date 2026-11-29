@@ -19,11 +19,14 @@ updates with the Git CLI.
 
 - The CLI owns argument parsing and path validation. Pass the opened repository
   explicitly to the application. Keep application state with its owner.
-- The UI owns selection, key dispatch, dialogs, and presentation. Forms own
-  their input and validation. Preview and save use the same edit calculation.
+- The UI runtime owns terminal setup, input, and restoration. The app owns
+  selection, key dispatch, and dialogs. Renderers read app state and return
+  layout measurements. Forms supply the same validated changes to preview and
+  save. Display placeholders stay outside editable commit data.
 - The Git module owns history traversal, commit objects, and refs. Preparing a
-  rewrite captures the expected branch tips and keeps writes behind explicit
-  confirmation. Applying the plan checks those tips before ref updates.
+  rewrite coordinates traversal and captures the expected branch tips. The
+  commit-object code rewrites individual objects. The ref adapter checks the
+  expected tips and applies the confirmed ref updates.
 - Walk parents before children regardless of timestamps. Preserve tree IDs,
   parent order, and unedited metadata. Keep the commit IDs of unaffected
   branches. Preserve the guarantee that cancellation leaves refs and commit

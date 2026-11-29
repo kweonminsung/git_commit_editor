@@ -1,11 +1,14 @@
 use std::{
-    env, fs,
+    env, fs, io,
     path::PathBuf,
-    process,
+    process, str,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use chrono::DateTime;
 use git2::{Commit, RepositoryInitOptions, Signature, Time};
+
+use crate::git::CommitDates;
 
 use super::*;
 
@@ -290,6 +293,10 @@ fn preserves_original_bytes_in_a_rewritten_descendant() {
     let odb = repository.odb().unwrap();
     let child = odb.write(ObjectType::Commit, &raw).unwrap();
     set_branch_tip(repository, "refs/heads/main", child);
+
+    let commits = git::get_commits(repository).unwrap();
+    assert_eq!(commits.last().unwrap().id, child);
+    assert_eq!(commits.last().unwrap().message, None);
 
     RewritePlan::prepare(repository, vec![edit_message(root, "edited root")])
         .unwrap()
