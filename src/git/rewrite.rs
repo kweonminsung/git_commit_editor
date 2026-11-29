@@ -3,13 +3,14 @@ use std::{
     fs,
     io::{self, Write},
     process::{Command, Stdio},
+    str,
 };
 
 use chrono::{DateTime, Utc};
-use git2::{ObjectType, Oid, Repository};
+use git2::{Commit, ObjectType, Odb, Oid, Repository};
 
-use super::{BranchTip, git_error, local_branch_tips, walk_commits};
 use crate::error::Error;
+use crate::git::{self, BranchTip};
 
 #[cfg(test)]
 mod tests;
@@ -34,64 +35,49 @@ pub struct RewritePlan {
 }
 
 impl RewritePlan {
-    pub(super) fn prepare(repo: &Repository, edits: Vec<CommitEdit>) -> Result<Self, Error> {
+    pub fn prepare(repository: &Repository, edits: Vec<CommitEdit>) -> Result<Self, Error> {
         let mut edits: HashMap<_, _> = edits.into_iter().map(|edit| (edit.id, edit)).collect();
-        let branches = local_branch_tips(repo)?;
-        let shallow_roots = shallow_roots(repo)?;
-        let odb = repo.odb().map_err(git_error)?;
+        let branches = git::list_local_branch_tips(repository)?;
+        let shallow_roots = read_shallow_roots(repository)?;
+        let odb = repository.odb()?;
         let mut replacements = HashMap::new();
         let mut objects = Vec::new();
         let mut signatures_removed = 0;
 
-        for oid in walk_commits(repo, &branches)? {
-            let oid = oid.map_err(git_error)?;
-            let edit = edits.remove(&oid);
+        for old_oid in git::walk_commits(repository, &branches)? {
+            let old_oid = old_oid?;
+            let edit = edits.remove(&old_oid);
             if edit.is_none() && replacements.is_empty() {
                 continue;
             }
 
-            let commit = repo.find_commit(oid).map_err(git_error)?;
-            let parent_changed = commit.parent_ids().any(|id| replacements.contains_key(&id));
-            if edit.is_none() && !parent_changed {
-                continue;
-            }
-
-            let mut edit = edit;
-            if let Some(edit) = &mut edit
-                && edit.dates.is_some_and(|dates| {
-                    dates.author.timestamp() == commit.author().when().seconds()
-                        && dates.committer.timestamp() == commit.time().seconds()
-                })
-            {
-                edit.dates = None;
-            }
-            let object = odb.read(oid).map_err(git_error)?;
+            let commit = repository.find_commit(old_oid)?;
             let Some((bytes, removed_signature)) =
-                rewrite_commit(object.data(), edit, &replacements, parent_changed)?
+                rewrite_commit(&commit, &odb, edit, &replacements)?
             else {
                 continue;
             };
-            let new_oid = Oid::hash_object(ObjectType::Commit, &bytes).map_err(git_error)?;
-            if new_oid != oid {
-                if shallow_roots.contains(&oid) {
-                    return Err(Error::GitError(format!(
-                        "Cannot rewrite shallow boundary commit {oid}. Fetch its history first."
+            let new_oid = Oid::hash_object(ObjectType::Commit, &bytes)?;
+            if new_oid != old_oid {
+                if shallow_roots.contains(&old_oid) {
+                    return Err(Error::Git(format!(
+                        "Cannot rewrite shallow boundary commit {old_oid}. Fetch its history first."
                     )));
                 }
                 signatures_removed += usize::from(removed_signature);
-                replacements.insert(oid, new_oid);
+                replacements.insert(old_oid, new_oid);
                 objects.push((new_oid, bytes));
             }
         }
         if let Some(oid) = edits.keys().next() {
-            return Err(Error::GitError(format!(
+            return Err(Error::Git(format!(
                 "Commit {oid} is no longer reachable from a local branch."
             )));
         }
 
         let references = branches
             .into_iter()
-            .filter_map(|tip| replacements.get(&tip.oid).map(|&new_id| (tip, new_id)))
+            .filter_map(|tip| replacements.get(&tip.oid).map(|&new_oid| (tip, new_oid)))
             .collect();
 
         Ok(Self {
@@ -105,49 +91,61 @@ impl RewritePlan {
         self.references.is_empty()
     }
 
-    pub(super) fn apply(self, repo: &Repository) -> Result<(), Error> {
+    pub fn apply(self, repository: &Repository) -> Result<(), Error> {
         if self.is_empty() {
             return Ok(());
         }
 
-        let odb = repo.odb().map_err(git_error)?;
+        let odb = repository.odb()?;
         for (expected_oid, bytes) in self.objects {
-            let oid = odb.write(ObjectType::Commit, &bytes).map_err(git_error)?;
-            if oid != expected_oid {
-                return Err(Error::GitError(format!(
-                    "Unexpected object ID {oid} for rewritten commit {expected_oid}."
+            let written_oid = odb.write(ObjectType::Commit, &bytes)?;
+            if written_oid != expected_oid {
+                return Err(Error::Git(format!(
+                    "Unexpected object ID {written_oid} for rewritten commit {expected_oid}."
                 )));
             }
         }
 
-        update_references(repo, &self.references)
+        update_references(repository, &self.references)
     }
 }
 
-fn shallow_roots(repo: &Repository) -> Result<HashSet<Oid>, Error> {
-    if !repo.is_shallow() {
+fn read_shallow_roots(repository: &Repository) -> Result<HashSet<Oid>, Error> {
+    if !repository.is_shallow() {
         return Ok(HashSet::new());
     }
 
     // Replacing one of these IDs would leave the new commit pointing at missing history.
-    let roots = fs::read_to_string(repo.commondir().join("shallow"))
-        .map_err(|error| Error::GitError(format!("Cannot read shallow history: {error}")))?;
-    roots
-        .lines()
-        .map(|line| Oid::from_str(line).map_err(git_error))
-        .collect()
+    let roots = fs::read_to_string(repository.commondir().join("shallow"))
+        .map_err(|error| Error::Git(format!("Cannot read shallow history: {error}")))?;
+    Ok(roots.lines().map(Oid::from_str).collect::<Result<_, _>>()?)
 }
 
 fn rewrite_commit(
-    original: &[u8],
-    edit: Option<CommitEdit>,
+    commit: &Commit<'_>,
+    odb: &Odb<'_>,
+    mut edit: Option<CommitEdit>,
     replacements: &HashMap<Oid, Oid>,
-    parent_changed: bool,
 ) -> Result<Option<(Vec<u8>, bool)>, Error> {
+    let parent_changed = commit.parent_ids().any(|id| replacements.contains_key(&id));
+    if edit.is_none() && !parent_changed {
+        return Ok(None);
+    }
+    if let Some(edit) = &mut edit
+        && edit.dates.is_some_and(|dates| {
+            dates.author.timestamp() == commit.author().when().seconds()
+                && dates.committer.timestamp() == commit.time().seconds()
+        })
+    {
+        edit.dates = None;
+    }
+
+    let object = odb.read(commit.id())?;
+    let original = object.data();
     let separator = original
         .windows(2)
         .position(|bytes| bytes == b"\n\n")
-        .ok_or_else(|| Error::GitError("Commit headers are missing a message separator.".into()))?;
+        .ok_or_else(|| Error::Git("Commit headers are missing a message separator.".into()))?;
     let (headers, original_message) = original.split_at(separator + 2);
     let (mut message, dates) = edit.map_or((None, None), |edit| (edit.message, edit.dates));
     if let Some(message) = &mut message
@@ -162,27 +160,21 @@ fn rewrite_commit(
     }
     let mut rewritten = Vec::with_capacity(original.len());
     let mut signature_removed = false;
-    let mut skip_continuation = false;
 
     // Copy untouched headers and messages byte for byte, including legacy encodings.
-    for line in headers.split_inclusive(|&byte| byte == b'\n') {
-        if line.starts_with(b" ") {
-            if !skip_continuation {
-                rewritten.extend_from_slice(line);
-            }
-            continue;
-        }
-
-        skip_continuation = line.starts_with(b"gpgsig ")
+    let mut headers = headers.split_inclusive(|&byte| byte == b'\n').peekable();
+    while let Some(line) = headers.next() {
+        if line.starts_with(b"gpgsig ")
             || line.starts_with(b"gpgsig-sha256 ")
-            || replaced_parent(line, b"mergetag object ", replacements)?.is_some();
-        if skip_continuation {
+            || find_replacement_parent(line, b"mergetag object ", replacements)?.is_some()
+        {
             signature_removed = true;
+            while headers.next_if(|line| line.starts_with(b" ")).is_some() {}
             continue;
         }
 
-        if let Some(parent) = replaced_parent(line, b"parent ", replacements)? {
-            writeln!(&mut rewritten, "parent {parent}").expect("writing to a Vec cannot fail");
+        if let Some(parent_oid) = find_replacement_parent(line, b"parent ", replacements)? {
+            writeln!(&mut rewritten, "parent {parent_oid}").expect("writing to a Vec cannot fail");
         } else if let Some(dates) = dates
             && (line.starts_with(b"author ") || line.starts_with(b"committer "))
         {
@@ -191,7 +183,7 @@ fn rewrite_commit(
             } else {
                 dates.committer
             };
-            write_date(&mut rewritten, line, date)?;
+            write_identity_date(&mut rewritten, line, date)?;
         } else if !(line.starts_with(b"encoding ") && message_changed) {
             rewritten.extend_from_slice(line);
         }
@@ -201,21 +193,25 @@ fn rewrite_commit(
     Ok(Some((rewritten, signature_removed)))
 }
 
-fn replaced_parent(
+fn find_replacement_parent(
     line: &[u8],
     prefix: &[u8],
     replacements: &HashMap<Oid, Oid>,
 ) -> Result<Option<Oid>, Error> {
-    let Some(id) = line.strip_prefix(prefix) else {
+    let Some(parent_bytes) = line.strip_prefix(prefix) else {
         return Ok(None);
     };
-    let id = std::str::from_utf8(id.trim_ascii_end())
-        .map_err(|err| Error::GitError(format!("Invalid parent ID: {err}")))?;
-    let id = Oid::from_str(id).map_err(git_error)?;
-    Ok(replacements.get(&id).copied())
+    let parent_text = str::from_utf8(parent_bytes.trim_ascii_end())
+        .map_err(|error| Error::Git(format!("Invalid parent ID: {error}")))?;
+    let parent_oid = Oid::from_str(parent_text)?;
+    Ok(replacements.get(&parent_oid).copied())
 }
 
-fn write_date(output: &mut Vec<u8>, line: &[u8], date: DateTime<Utc>) -> Result<(), Error> {
+fn write_identity_date(
+    output: &mut Vec<u8>,
+    line: &[u8],
+    date: DateTime<Utc>,
+) -> Result<(), Error> {
     let mut spaces = line
         .iter()
         .enumerate()
@@ -224,26 +220,29 @@ fn write_date(output: &mut Vec<u8>, line: &[u8], date: DateTime<Utc>) -> Result<
     let (offset_start, timestamp_separator) = spaces
         .next()
         .zip(spaces.next())
-        .ok_or_else(|| Error::GitError("Invalid author or committer timestamp.".into()))?;
+        .ok_or_else(|| Error::Git("Invalid author or committer timestamp.".into()))?;
     output.extend_from_slice(&line[..=timestamp_separator]);
     output.extend_from_slice(date.timestamp().to_string().as_bytes());
     output.extend_from_slice(&line[offset_start..]);
     Ok(())
 }
 
-fn update_references(repo: &Repository, references: &[(BranchTip, Oid)]) -> Result<(), Error> {
+fn update_references(
+    repository: &Repository,
+    references: &[(BranchTip, Oid)],
+) -> Result<(), Error> {
     let mut input = b"start\0".to_vec();
-    for (tip, new_id) in references {
+    for (tip, new_oid) in references {
         // Lock the exact branch and compare it with the tip captured before confirmation.
         input.extend_from_slice(b"option no-deref\0update ");
         input.extend_from_slice(&tip.name);
-        write!(&mut input, "\0{new_id}\0{}\0", tip.oid).expect("writing to a Vec cannot fail");
+        write!(&mut input, "\0{new_oid}\0{}\0", tip.oid).expect("writing to a Vec cannot fail");
     }
     input.extend_from_slice(b"prepare\0commit\0");
 
     let mut child = Command::new("git")
         .arg("--git-dir")
-        .arg(repo.path())
+        .arg(repository.path())
         .args([
             "update-ref",
             "-m",
@@ -251,7 +250,7 @@ fn update_references(repo: &Repository, references: &[(BranchTip, Oid)]) -> Resu
             "--stdin",
             "-z",
         ])
-        .current_dir(repo.workdir().unwrap_or(repo.path()))
+        .current_dir(repository.workdir().unwrap_or(repository.path()))
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_NAMESPACE")
         .env_remove("GIT_OBJECT_DIRECTORY")
@@ -263,23 +262,23 @@ fn update_references(repo: &Repository, references: &[(BranchTip, Oid)]) -> Resu
         .spawn()
         .map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound {
-                Error::GitError("Saving requires Git (git must be on PATH).".into())
+                Error::Git("Saving requires Git (git must be on PATH).".into())
             } else {
-                Error::GitError(format!("Failed to start git update-ref: {error}"))
+                Error::Git(format!("Failed to start git update-ref: {error}"))
             }
         })?;
     let mut stdin = child.stdin.take().expect("Git stdin was piped");
-    let written = stdin.write_all(&input);
+    let write_result = stdin.write_all(&input);
     drop(stdin);
     let output = child
         .wait_with_output()
-        .map_err(|error| Error::GitError(format!("Failed to wait for git update-ref: {error}")))?;
+        .map_err(|error| Error::Git(format!("Failed to wait for git update-ref: {error}")))?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
-        return Err(Error::GitError(format!(
+        return Err(Error::Git(format!(
             "Could not update branches: {}",
             error.trim()
         )));
     }
-    written.map_err(|error| Error::GitError(format!("Failed to send ref updates to Git: {error}")))
+    write_result.map_err(|error| Error::Git(format!("Failed to send ref updates to Git: {error}")))
 }

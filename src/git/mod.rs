@@ -1,6 +1,5 @@
 use chrono::{DateTime, Utc};
-use git2::{BranchType, Oid, Repository, Sort};
-use tokio::sync::Mutex;
+use git2::{BranchType, Oid, Repository, Revwalk, Sort};
 
 use crate::error::Error;
 
@@ -16,36 +15,23 @@ pub struct CommitDetail {
     pub message: String,
 }
 
-lazy_static::lazy_static! {
-    static ref REPOSITORY: Mutex<Option<Repository>> = Mutex::new(None);
+pub fn open_repository(path: &str) -> Result<Repository, Error> {
+    Repository::open(path).map_err(|source| Error::GitNotOpened {
+        path: path.to_string(),
+        source,
+    })
 }
 
-pub async fn open_repository(path: &str) -> Result<(), Error> {
-    let rep = Repository::open(path).map_err(|e| {
-        Error::GitNotOpened(format!("Failed to open Git repository at {}: {}", path, e))
-    })?;
-
-    let mut repo_lock = REPOSITORY.lock().await;
-    *repo_lock = Some(rep);
-
-    Ok(())
-}
-
-pub async fn get_commits() -> Result<Vec<CommitDetail>, Error> {
-    let repo_lock = REPOSITORY.lock().await;
-    let repo = repo_lock
-        .as_ref()
-        .ok_or_else(|| Error::GitNotOpened("Git repository is not opened".to_string()))?;
-
-    let branches = local_branch_tips(repo)?;
+pub fn get_commits(repository: &Repository) -> Result<Vec<CommitDetail>, Error> {
+    let branches = list_local_branch_tips(repository)?;
     let mut commits = Vec::new();
 
-    for oid in walk_commits(repo, &branches)? {
-        let oid = oid.map_err(git_error)?;
-        let commit = repo.find_commit(oid).map_err(git_error)?;
+    for oid in walk_commits(repository, &branches)? {
+        let oid = oid?;
+        let commit = repository.find_commit(oid)?;
         let date = DateTime::from_timestamp(commit.time().seconds(), 0)
-            .ok_or_else(|| Error::GitError(format!("Invalid timestamp for commit {oid}")))?;
-        let detail = CommitDetail {
+            .ok_or_else(|| Error::Git(format!("Invalid timestamp for commit {oid}")))?;
+        commits.push(CommitDetail {
             id: oid,
             date,
             author_timestamp: commit.author().when().seconds(),
@@ -54,29 +40,10 @@ pub async fn get_commits() -> Result<Vec<CommitDetail>, Error> {
                 .unwrap_or("<no message>")
                 .trim_end_matches('\n')
                 .to_string(),
-        };
-        commits.push(detail);
+        });
     }
 
     Ok(commits)
-}
-
-pub async fn prepare_rewrite(edits: Vec<CommitEdit>) -> Result<RewritePlan, Error> {
-    let repo_lock = REPOSITORY.lock().await;
-    let repo = repo_lock
-        .as_ref()
-        .ok_or_else(|| Error::GitNotOpened("Git repository is not opened".to_string()))?;
-
-    RewritePlan::prepare(repo, edits)
-}
-
-pub async fn apply_rewrite(plan: RewritePlan) -> Result<(), Error> {
-    let repo_lock = REPOSITORY.lock().await;
-    let repo = repo_lock
-        .as_ref()
-        .ok_or_else(|| Error::GitNotOpened("Git repository is not opened".to_string()))?;
-
-    plan.apply(repo)
 }
 
 #[derive(Debug)]
@@ -85,10 +52,10 @@ struct BranchTip {
     oid: Oid,
 }
 
-fn local_branch_tips(repo: &Repository) -> Result<Vec<BranchTip>, Error> {
+fn list_local_branch_tips(repository: &Repository) -> Result<Vec<BranchTip>, Error> {
     let mut tips = Vec::new();
-    for branch in repo.branches(Some(BranchType::Local)).map_err(git_error)? {
-        let (branch, _) = branch.map_err(git_error)?;
+    for branch in repository.branches(Some(BranchType::Local))? {
+        let (branch, _) = branch?;
         let reference = branch.get();
         if let Some(oid) = reference.target() {
             tips.push(BranchTip {
@@ -100,19 +67,14 @@ fn local_branch_tips(repo: &Repository) -> Result<Vec<BranchTip>, Error> {
     Ok(tips)
 }
 
-fn walk_commits<'repo>(
-    repo: &'repo Repository,
+fn walk_commits<'repository>(
+    repository: &'repository Repository,
     branches: &[BranchTip],
-) -> Result<git2::Revwalk<'repo>, Error> {
-    let mut walk = repo.revwalk().map_err(git_error)?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
-        .map_err(git_error)?;
+) -> Result<Revwalk<'repository>, Error> {
+    let mut walk = repository.revwalk()?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)?;
     for branch in branches {
-        walk.push(branch.oid).map_err(git_error)?;
+        walk.push(branch.oid)?;
     }
     Ok(walk)
-}
-
-fn git_error(error: git2::Error) -> Error {
-    Error::GitError(error.to_string())
 }

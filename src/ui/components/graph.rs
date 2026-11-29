@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+
+use chrono::{DateTime, Utc};
 use ratatui::{
     Frame,
     layout::{
@@ -8,358 +11,218 @@ use ratatui::{
     style::{Color, Style},
     symbols::scrollbar,
     text::Line,
-    widgets::{Block, Borders, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation},
-};
-use std::borrow::Cow;
-
-use super::util::char_to_byte_index;
-use crate::ui::{
-    App, Mode,
-    types::{
-        FocusedArea, FocusedEditDateArea, FocusedEditMessageArea, FocusedEditSingleCommitArea,
+    widgets::{
+        Block, Borders, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
     },
 };
 
-pub fn render_frame(app: &mut App, frame: &mut Frame) {
-    let selected_commit_cnt = app.count_selected_commits();
+use crate::ui::{
+    App, CommitItem, Mode,
+    forms::{DateForm, MessageField, MessageForm, SingleCommitForm, SingleField, TextInput},
+    types::PaneFocus,
+};
 
+pub fn render_frame(app: &mut App, frame: &mut Frame) {
     let vertical = Layout::vertical([
         Fill(1),
-        if app.mode == Mode::ViewCommits {
+        if matches!(app.mode, Mode::ViewCommits) {
             Length(1)
         } else {
             Length(0)
         },
-        match app.mode {
-            Mode::EditMultipleMessage => Length(7),
-            Mode::EditMultipleDate => Length(7),
-            Mode::EditSingleCommit | Mode::ViewCommits => Length(0),
+        match &app.mode {
+            Mode::EditMultipleMessage { .. } | Mode::EditMultipleDate { .. } => Length(7),
+            Mode::EditSingleCommit(_) | Mode::ViewCommits => Length(0),
         },
         Length(1),
     ]);
 
     let [graph_area, graph_info_area, control_area, footer_area] = vertical.areas(frame.area());
 
-    match app.mode {
+    match &app.mode {
         Mode::ViewCommits => {
-            render_graph_area(app, frame, graph_area);
-            render_graph_info_area(frame, graph_info_area, selected_commit_cnt);
+            render_commit_list(app, frame, graph_area);
+            render_selection_count(frame, graph_info_area, app.count_selected_commits());
         }
-        Mode::EditMultipleMessage | Mode::EditMultipleDate => {
-            render_graph_with_diff(app, frame, graph_area);
+        Mode::EditMultipleMessage { .. } | Mode::EditMultipleDate { .. } => {
+            render_commit_list(app, frame, graph_area);
             render_control_area(app, frame, control_area);
         }
-        Mode::EditSingleCommit => {
-            render_edit_single_commit_area(app, frame, graph_area);
+        Mode::EditSingleCommit(form) => {
+            render_edit_single_commit_area(form, frame, graph_area);
         }
     }
     render_footer_area(app, frame, footer_area);
 }
 
-fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
-    let visible_cnt = area.height.saturating_sub(2) as usize;
-    let start = app
-        .graph_area_vertical_scroll
-        .min(app.commit_items_cnt.saturating_sub(visible_cnt));
-    let end = (start + visible_cnt).min(app.commit_items_cnt);
-    let visible_commits = &app.commit_items[start..end];
+fn render_commit_list(app: &mut App, frame: &mut Frame, area: Rect) {
+    let commit_count = app.commit_items.len();
+    let row_capacity = usize::from(area.height.saturating_sub(2));
+    let first_row = app.list_row.min(commit_count.saturating_sub(row_capacity));
+    let rows = &app.commit_items[first_row..(first_row + row_capacity).min(commit_count)];
 
-    // Calculate max content width
-    let max_content_width = visible_commits
+    let (before_area, after_area, pane_width) = if matches!(app.mode, Mode::ViewCommits) {
+        (area, None, area.width)
+    } else {
+        let [before, after] = Layout::horizontal([Ratio(1, 2); 2]).areas(area);
+        (before, Some(after), area.width / 2)
+    };
+    let width = usize::from(pane_width.saturating_sub(4));
+    let before_lines: Vec<_> = rows
         .iter()
         .map(|item| {
-            let text = format!(
-                " ({}) {} | {}",
-                &item.commit.id.to_string()[..8],
-                item.commit.date.format("%b %d %Y %H:%M:%S"),
-                item.commit.message
-            );
-            text.chars().count()
-        })
-        .max()
-        .unwrap_or(0);
-
-    let viewport_width = area.width.saturating_sub(4) as usize; // Subtract borders
-    let max_horizontal_scroll = max_content_width.saturating_sub(viewport_width);
-
-    // Clamp horizontal scroll
-    app.graph_area_horizontal_scroll = app.graph_area_horizontal_scroll.min(max_horizontal_scroll);
-
-    let items: Vec<ListItem> = visible_commits
-        .iter()
-        .enumerate()
-        .map(|(i, item)| {
-            let index = start + i;
-            let full_text = format!(
-                " ({}) {} | {}",
-                &item.commit.id.to_string()[..8],
-                item.commit.date.format("%b %d %Y %H:%M:%S"),
-                item.commit.message
-            );
-
-            // Apply horizontal scroll offset
-            let text: String = full_text
-                .chars()
-                .skip(app.graph_area_horizontal_scroll)
-                .take(viewport_width)
-                .collect();
-
-            if index == app.graph_area_vertical_scroll {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
-                )
-            } else if item.selected {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)),
-                )
-            } else {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)),
-                )
-            }
+            let commit = &item.commit;
+            format!(
+                " ({}){}",
+                &commit.id.to_string()[..8],
+                date_message_line(Some(commit.date), &commit.message)
+            )
         })
         .collect();
+    let content_width = before_lines
+        .iter()
+        .map(|text| text.chars().count())
+        .max()
+        .unwrap_or(0);
+    app.list_column = app.list_column.min(content_width.saturating_sub(width));
 
-    let list = List::new(items).block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(" Commits ")
-            .title_alignment(Alignment::Center),
-    );
+    let list_focused = after_area.is_none() || app.mode.focused_pane() == Some(PaneFocus::List);
+    let viewport = ListViewport {
+        column: app.list_column,
+        width,
+        focused_row: list_focused.then_some(app.list_row - first_row),
+    };
+    let before_items: Vec<_> = rows
+        .iter()
+        .zip(before_lines)
+        .enumerate()
+        .map(|(index, (item, line))| viewport.item(index, item.selected, false, &line))
+        .collect();
 
-    app.graph_area_vertical_scroll_state = app
-        .graph_area_vertical_scroll_state
-        .content_length(app.commit_items_cnt)
-        .viewport_content_length(visible_cnt)
-        .position(app.graph_area_vertical_scroll);
+    let block = match after_area {
+        Some(_) => list_block(" Before ").border_style(Style::default().fg(if list_focused {
+            Color::Yellow
+        } else {
+            Color::White
+        })),
+        None => list_block(" Commits "),
+    };
+    frame.render_widget(List::new(before_items).block(block), before_area);
 
-    app.graph_area_horizontal_scroll_state = app
-        .graph_area_horizontal_scroll_state
-        .content_length(max_content_width)
-        .viewport_content_length(viewport_width)
-        .position(app.graph_area_horizontal_scroll);
-
-    frame.render_widget(list, area);
+    let mut vertical = ScrollbarState::new(commit_count)
+        .viewport_content_length(row_capacity)
+        .position(app.list_row);
     frame.render_stateful_widget(
         Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .symbols(scrollbar::VERTICAL)
             .begin_symbol(None)
             .track_symbol(None)
             .end_symbol(None),
-        area,
-        &mut app.graph_area_vertical_scroll_state,
+        before_area,
+        &mut vertical,
     );
-
-    // Render horizontal scrollbar if content is wider than viewport
-    if max_content_width > viewport_width {
+    if content_width > width {
+        let mut horizontal = ScrollbarState::new(content_width)
+            .viewport_content_length(width)
+            .position(app.list_column);
         frame.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::HorizontalBottom)
                 .symbols(scrollbar::HORIZONTAL)
                 .begin_symbol(None)
                 .track_symbol(None)
                 .end_symbol(None),
-            area,
-            &mut app.graph_area_horizontal_scroll_state,
+            before_area,
+            &mut horizontal,
         );
+    }
+
+    if let Some(area) = after_area {
+        render_preview(app, frame, area, rows, &viewport);
     }
 }
 
-fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
-    let visible_cnt = area.height.saturating_sub(2) as usize;
-    let start = app
-        .graph_area_vertical_scroll
-        .min(app.commit_items_cnt.saturating_sub(visible_cnt));
-    let end = (start + visible_cnt).min(app.commit_items_cnt);
-    let visible_commits = &app.commit_items[start..end];
+struct ListViewport {
+    column: usize,
+    width: usize,
+    focused_row: Option<usize>,
+}
 
-    // Calculate max content width for both before and after
-    let max_content_width_before = visible_commits
-        .iter()
-        .map(|item| {
-            let text = format!(
-                " ({}) {} | {}",
-                &item.commit.id.to_string()[..8],
-                item.commit.date.format("%b %d %Y %H:%M:%S"),
-                item.commit.message
-            );
-            text.chars().count()
-        })
-        .max()
-        .unwrap_or(0);
+impl ListViewport {
+    fn item(&self, index: usize, selected: bool, changed: bool, line: &str) -> ListItem<'static> {
+        let (background, foreground) = if Some(index) == self.focused_row {
+            (Color::Yellow, Color::Black)
+        } else if changed {
+            (Color::Green, Color::Black)
+        } else if selected {
+            (Color::Blue, Color::White)
+        } else {
+            (Color::Reset, Color::Reset)
+        };
+        let text: String = line.chars().skip(self.column).take(self.width).collect();
+        ListItem::new(Line::from(text).style(Style::default().bg(background).fg(foreground)))
+    }
+}
 
-    let viewport_width = (area.width / 2).saturating_sub(4) as usize; // Half width minus borders
-    let max_horizontal_scroll = max_content_width_before.saturating_sub(viewport_width);
-
-    // Clamp horizontal scroll
-    app.graph_area_horizontal_scroll = app.graph_area_horizontal_scroll.min(max_horizontal_scroll);
-
-    let items: Vec<ListItem> = visible_commits
-        .iter()
-        .enumerate()
-        .map(|(i, item)| {
-            let index = start + i;
-            let full_text = format!(
-                " ({}) {} | {}",
-                &item.commit.id.to_string()[..8],
-                item.commit.date.format("%b %d %Y %H:%M:%S"),
-                item.commit.message
-            );
-
-            // Apply horizontal scroll offset
-            let text: String = full_text
-                .chars()
-                .skip(app.graph_area_horizontal_scroll)
-                .take(viewport_width)
-                .collect();
-
-            if app.focused_area == FocusedArea::GraphArea && index == app.graph_area_vertical_scroll
-            {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
-                )
-            } else if item.selected {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)),
-                )
-            } else {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)),
-                )
-            }
-        })
-        .collect();
-
-    let list_origin = List::new(items.clone()).block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(" Before ")
-            .title_alignment(Alignment::Center)
-            .border_style(
-                Style::default().fg(if app.focused_area == FocusedArea::GraphArea {
-                    Color::Yellow
-                } else {
-                    Color::White
-                }),
-            ),
-    );
-
-    let regex = if app.mode == Mode::EditMultipleMessage {
-        app.message_regex().ok().flatten()
+fn render_preview(
+    app: &App,
+    frame: &mut Frame,
+    area: Rect,
+    rows: &[CommitItem],
+    viewport: &ListViewport,
+) {
+    let regex = if matches!(app.mode, Mode::EditMultipleMessage { .. }) {
+        app.message_form.compile_regex().ok().flatten()
     } else {
         None
     };
-    let changed_items: Vec<ListItem> = visible_commits
+    let items: Vec<_> = rows
         .iter()
         .enumerate()
-        .map(|(i, item)| {
-            let index = start + i;
-
+        .map(|(index, item)| {
             let commit = &item.commit;
             let mut date = Some(commit.date);
             let mut message = Cow::Borrowed(commit.message.as_str());
             if item.selected {
-                if app.mode == Mode::EditMultipleDate {
-                    date = app
-                        .adjust_commit_dates(commit)
+                if let Mode::EditMultipleDate { form, .. } = &app.mode {
+                    date = form
+                        .adjusted_dates(commit)
                         .ok()
                         .map(|dates| dates.committer);
                 } else if let Some(regex) = &regex {
-                    message = app.apply_message_filter(regex, &commit.message);
+                    message = app.message_form.replace(regex, &commit.message);
                 }
             }
 
-            let has_changes = date != Some(commit.date) || message != commit.message;
-            let date_text = date
-                .map(|date| date.format("%b %d %Y %H:%M:%S").to_string())
-                .unwrap_or_else(|| "Date out of range".into());
-            let full_text = format!(" {date_text} | {message}");
-
-            // Apply horizontal scroll offset
-            let text: String = full_text
-                .chars()
-                .skip(app.graph_area_horizontal_scroll)
-                .take(viewport_width)
-                .collect();
-
-            if app.focused_area == FocusedArea::GraphArea && index == app.graph_area_vertical_scroll
-            {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Yellow).fg(Color::Black)),
-                )
-            } else if has_changes {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Green).fg(Color::Black)),
-                )
-            } else if item.selected {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Blue).fg(Color::White)),
-                )
-            } else {
-                ListItem::new(
-                    Line::from(text).style(Style::default().bg(Color::Reset).fg(Color::Reset)),
-                )
-            }
+            let changed = date != Some(commit.date) || message != commit.message;
+            let line = date_message_line(date, &message);
+            viewport.item(index, item.selected, changed, &line)
         })
         .collect();
-
-    let list_result = List::new(changed_items).block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(" After ")
-            .title_alignment(Alignment::Center)
-            .border_style(Style::default().fg(Color::Green).bg(Color::Reset)),
-    );
-
-    let horizontal = Layout::horizontal([Ratio(1, 2); 2]);
-    let [origin_area, result_area] = horizontal.areas(area);
-
-    app.graph_area_vertical_scroll_state = app
-        .graph_area_vertical_scroll_state
-        .content_length(app.commit_items_cnt)
-        .viewport_content_length(visible_cnt)
-        .position(app.graph_area_vertical_scroll);
-
-    app.graph_area_horizontal_scroll_state = app
-        .graph_area_horizontal_scroll_state
-        .content_length(max_content_width_before)
-        .viewport_content_length(viewport_width)
-        .position(app.graph_area_horizontal_scroll);
-
-    // Render original graph area
-    frame.render_widget(list_origin, origin_area);
-    frame.render_stateful_widget(
-        Scrollbar::new(ScrollbarOrientation::VerticalRight)
-            .symbols(scrollbar::VERTICAL)
-            .begin_symbol(None)
-            .track_symbol(None)
-            .end_symbol(None),
-        origin_area,
-        &mut app.graph_area_vertical_scroll_state,
-    );
-
-    // Render horizontal scrollbar for before panel if content is wider than viewport
-    if max_content_width_before > viewport_width {
-        frame.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::HorizontalBottom)
-                .symbols(scrollbar::HORIZONTAL)
-                .begin_symbol(None)
-                .track_symbol(None)
-                .end_symbol(None),
-            origin_area,
-            &mut app.graph_area_horizontal_scroll_state,
-        );
-    }
-
-    // Render result graph area
-    frame.render_widget(list_result, result_area);
+    let block =
+        list_block(" After ").border_style(Style::default().fg(Color::Green).bg(Color::Reset));
+    frame.render_widget(List::new(items).block(block), area);
 }
 
-fn render_graph_info_area(frame: &mut Frame, area: Rect, selected_commit_cnt: usize) {
+fn date_message_line(date: Option<DateTime<Utc>>, message: &str) -> String {
+    let date = date
+        .map(|date| date.format("%b %d %Y %H:%M:%S").to_string())
+        .unwrap_or_else(|| "Date out of range".into());
+    format!(" {date} | {message}")
+}
+
+fn list_block(title: &'static str) -> Block<'static> {
+    Block::new()
+        .borders(Borders::ALL)
+        .title(title)
+        .title_alignment(Alignment::Center)
+}
+
+fn render_selection_count(frame: &mut Frame, area: Rect, selected_count: usize) {
     frame.render_widget(
-        Line::from(if selected_commit_cnt == 0 {
+        Line::from(if selected_count == 0 {
             "No commits selected.".to_string()
         } else {
-            format!("{} commit(s) selected.", selected_commit_cnt)
+            format!("{selected_count} commit(s) selected.")
         })
         .centered(),
         area,
@@ -367,310 +230,153 @@ fn render_graph_info_area(frame: &mut Frame, area: Rect, selected_commit_cnt: us
 }
 
 fn render_control_area(app: &App, frame: &mut Frame, area: Rect) {
+    let focused = app.mode.focused_pane() == Some(PaneFocus::Form);
     let border_block = Block::new()
         .borders(Borders::ALL)
-        .border_style(
-            Style::default().fg(if app.focused_area == FocusedArea::ControlArea {
-                Color::Yellow
-            } else {
-                Color::White
-            }),
-        );
-
+        .border_style(Style::default().fg(if focused { Color::Yellow } else { Color::White }));
     let inner_area = border_block.inner(area);
     frame.render_widget(border_block, area);
 
-    match app.mode {
-        Mode::EditMultipleMessage => {
-            render_edit_multiple_message_control(app, frame, inner_area);
+    match &app.mode {
+        Mode::EditMultipleMessage { .. } => {
+            render_edit_multiple_message_control(&app.message_form, focused, frame, inner_area);
         }
-        Mode::EditMultipleDate => {
-            render_edit_multiple_date_control(app, frame, inner_area);
+        Mode::EditMultipleDate { form, .. } => {
+            render_edit_multiple_date_control(form, focused, frame, inner_area);
         }
         _ => {}
     }
 }
 
-fn render_edit_multiple_message_control(app: &App, frame: &mut Frame, area: Rect) {
-    let vertical = Layout::vertical([Constraint::Length(3), Constraint::Min(3)]);
+fn render_edit_multiple_message_control(
+    form: &MessageForm,
+    focused: bool,
+    frame: &mut Frame,
+    area: Rect,
+) {
+    let vertical = Layout::vertical([Length(3), Constraint::Min(3)]);
     let [checkboxes_area, input_area] = vertical.areas(area);
-
-    // Render checkboxes area
     let horizontal = Layout::horizontal([
-        Constraint::Fill(1),
-        Constraint::Length(12),
-        Constraint::Length(5),
-        Constraint::Length(20),
-        Constraint::Length(5),
-        Constraint::Length(15),
-        Constraint::Length(5),
-        Constraint::Fill(1),
+        Fill(1),
+        Length(12),
+        Length(5),
+        Length(20),
+        Length(5),
+        Length(15),
+        Length(5),
+        Fill(1),
     ]);
     let [
         _,
-        use_regex_label_area,
-        use_regex_checkbox_area,
-        search_all_matches_label_area,
-        search_all_matches_checkbox_area,
-        case_sensitive_label_area,
-        case_sensitive_checkbox_area,
+        regex_label,
+        regex_box,
+        all_label,
+        all_box,
+        case_label,
+        case_box,
         _,
     ] = horizontal.areas(checkboxes_area);
+    let checkboxes = [
+        (
+            MessageField::UseRegex,
+            "Use Regex ",
+            form.use_regex,
+            regex_label,
+            regex_box,
+        ),
+        (
+            MessageField::SearchAll,
+            "Search All Matches ",
+            form.search_all,
+            all_label,
+            all_box,
+        ),
+        (
+            MessageField::CaseSensitive,
+            "Case Sensitive ",
+            form.case_sensitive,
+            case_label,
+            case_box,
+        ),
+    ];
 
-    // Use Regex checkbox
-    let use_regex_focused = app.focused_area == FocusedArea::ControlArea
-        && app.focused_edit_message_area == FocusedEditMessageArea::UseRegexCheckbox;
-    let use_regex_label = Paragraph::new(Line::from("Use Regex "))
-        .alignment(Alignment::Right)
-        .style(if use_regex_focused {
-            Style::default().fg(Color::Yellow)
-        } else {
-            Style::default()
-        });
-    frame.render_widget(use_regex_label, use_regex_label_area);
+    for (field, label, checked, label_area, box_area) in checkboxes {
+        let style = focus_style(focused && form.focus == field);
+        let label = Paragraph::new(label)
+            .alignment(Alignment::Right)
+            .style(style);
+        let checkbox = Paragraph::new(if checked { "[x]" } else { "[ ]" })
+            .alignment(Alignment::Left)
+            .style(style);
+        frame.render_widget(label, label_area);
+        frame.render_widget(checkbox, box_area);
+    }
 
-    let use_regex_checkbox_text = if app.use_regex_filter { "[x]" } else { "[ ]" };
-    let use_regex_checkbox = Paragraph::new(Line::from(use_regex_checkbox_text))
-        .alignment(Alignment::Left)
-        .style(if use_regex_focused {
-            Style::default().fg(Color::Yellow)
-        } else {
-            Style::default()
-        });
-    frame.render_widget(use_regex_checkbox, use_regex_checkbox_area);
-
-    // Search All Matches checkbox
-    let search_all_matches_focused = app.focused_area == FocusedArea::ControlArea
-        && app.focused_edit_message_area == FocusedEditMessageArea::SearchAllMatchesCheckbox;
-    let search_all_matches_label = Paragraph::new(Line::from("Search All Matches "))
-        .alignment(Alignment::Right)
-        .style(if search_all_matches_focused {
-            Style::default().fg(Color::Yellow)
-        } else {
-            Style::default()
-        });
-    frame.render_widget(search_all_matches_label, search_all_matches_label_area);
-
-    let search_all_matches_checkbox_text = if app.search_all_matches { "[x]" } else { "[ ]" };
-    let search_all_matches_checkbox = Paragraph::new(Line::from(search_all_matches_checkbox_text))
-        .alignment(Alignment::Left)
-        .style(if search_all_matches_focused {
-            Style::default().fg(Color::Yellow)
-        } else {
-            Style::default()
-        });
-    frame.render_widget(
-        search_all_matches_checkbox,
-        search_all_matches_checkbox_area,
+    let [before, after] = Layout::horizontal([Ratio(1, 2); 2]).areas(input_area);
+    render_text_input(
+        frame,
+        before,
+        " Filter by ",
+        &form.before,
+        focused && form.focus == MessageField::Before,
     );
-
-    // Case Sensitive checkbox
-    let case_sensitive_focused = app.focused_area == FocusedArea::ControlArea
-        && app.focused_edit_message_area == FocusedEditMessageArea::CaseSensitiveCheckbox;
-    let case_sensitive_label = Paragraph::new(Line::from("Case Sensitive "))
-        .alignment(Alignment::Right)
-        .style(if case_sensitive_focused {
-            Style::default().fg(Color::Yellow)
-        } else {
-            Style::default()
-        });
-    frame.render_widget(case_sensitive_label, case_sensitive_label_area);
-
-    let case_sensitive_checkbox_text = if app.case_sensitive_filter {
-        "[x]"
-    } else {
-        "[ ]"
-    };
-    let case_sensitive_checkbox = Paragraph::new(Line::from(case_sensitive_checkbox_text))
-        .alignment(Alignment::Left)
-        .style(if case_sensitive_focused {
-            Style::default().fg(Color::Yellow)
-        } else {
-            Style::default()
-        });
-    frame.render_widget(case_sensitive_checkbox, case_sensitive_checkbox_area);
-
-    // Render commit message input area
-    let horizontal = Layout::horizontal([Ratio(1, 2); 2]);
-    let [before_input_area, after_input_area] = horizontal.areas(input_area);
-
-    let before_focused = app.focused_area == FocusedArea::ControlArea
-        && app.focused_edit_message_area == FocusedEditMessageArea::BeforeInput;
-
-    // Add cursor to before input
-    let before_text_with_cursor = if before_focused {
-        let mut text = app.commit_msg_before_input.clone();
-        let byte_idx = char_to_byte_index(&text, app.before_input_cursor);
-        text.insert(byte_idx, '│');
-        text
-    } else {
-        app.commit_msg_before_input.clone()
-    };
-
-    let before_input = Paragraph::new(before_text_with_cursor.as_str()).block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(" Filter by ")
-            .title_alignment(Alignment::Center)
-            .border_style(if before_focused {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default()
-            }),
+    render_text_input(
+        frame,
+        after,
+        " Replaced By ",
+        &form.after,
+        focused && form.focus == MessageField::After,
     );
-    frame.render_widget(before_input, before_input_area);
-
-    let after_focused = app.focused_area == FocusedArea::ControlArea
-        && app.focused_edit_message_area == FocusedEditMessageArea::AfterInput;
-
-    // Add cursor to after input
-    let after_text_with_cursor = if after_focused {
-        let mut text = app.commit_msg_after_input.clone();
-        let byte_idx = char_to_byte_index(&text, app.after_input_cursor);
-        text.insert(byte_idx, '│');
-        text
-    } else {
-        app.commit_msg_after_input.clone()
-    };
-
-    let after_input = Paragraph::new(after_text_with_cursor.as_str()).block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(" Replaced By ")
-            .title_alignment(Alignment::Center)
-            .border_style(if after_focused {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default()
-            }),
-    );
-    frame.render_widget(after_input, after_input_area);
 }
 
-fn render_edit_multiple_date_control(app: &App, frame: &mut Frame, area: Rect) {
-    let vertical = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Length(3),
-    ]);
-    let [title_area, _, input_row] = vertical.areas(area);
-
-    // Title
+fn render_edit_multiple_date_control(
+    form: &DateForm,
+    focused: bool,
+    frame: &mut Frame,
+    area: Rect,
+) {
+    let [title_area, _, input_row] =
+        Layout::vertical([Length(1), Length(1), Length(3)]).areas(area);
     let title =
         Paragraph::new("Adjust Date/Time for Selected Commits").alignment(Alignment::Center);
     frame.render_widget(title, title_area);
 
-    let horizontal = Layout::horizontal([
-        Constraint::Fill(1),
-        Constraint::Length(12),
-        Constraint::Length(12),
-        Constraint::Length(12),
-        Constraint::Length(12),
-        Constraint::Length(12),
-        Constraint::Length(12),
-        Constraint::Fill(1),
-    ]);
-    let [
-        _,
-        year_area,
-        month_area,
-        day_area,
-        hour_area,
-        minute_area,
-        second_area,
-        _,
-    ] = horizontal.areas(input_row);
-
-    // Helper function to render adjustment field
-    let render_field =
-        |frame: &mut Frame, area: Rect, label: &str, value: i32, is_focused: bool| {
-            let value_text = if value >= 0 {
-                format!("+{}", value)
-            } else {
-                value.to_string()
-            };
-            let widget = Paragraph::new(value_text)
-                .alignment(Alignment::Center)
-                .block(
-                    Block::new()
-                        .borders(Borders::ALL)
-                        .title(label)
-                        .title_alignment(Alignment::Center)
-                        .border_style(if is_focused {
-                            Style::default().fg(Color::Yellow)
-                        } else {
-                            Style::default()
-                        }),
-                );
-            frame.render_widget(widget, area);
-        };
-
-    render_field(
-        frame,
-        year_area,
-        "Year",
-        app.date_adjustment_year,
-        app.focused_area == FocusedArea::ControlArea
-            && app.focused_edit_date_area == FocusedEditDateArea::YearInput,
-    );
-    render_field(
-        frame,
-        month_area,
-        "Month",
-        app.date_adjustment_month,
-        app.focused_area == FocusedArea::ControlArea
-            && app.focused_edit_date_area == FocusedEditDateArea::MonthInput,
-    );
-    render_field(
-        frame,
-        day_area,
-        "Day",
-        app.date_adjustment_day,
-        app.focused_area == FocusedArea::ControlArea
-            && app.focused_edit_date_area == FocusedEditDateArea::DayInput,
-    );
-    render_field(
-        frame,
-        hour_area,
-        "Hour",
-        app.date_adjustment_hour,
-        app.focused_area == FocusedArea::ControlArea
-            && app.focused_edit_date_area == FocusedEditDateArea::HourInput,
-    );
-    render_field(
-        frame,
-        minute_area,
-        "Minute",
-        app.date_adjustment_minute,
-        app.focused_area == FocusedArea::ControlArea
-            && app.focused_edit_date_area == FocusedEditDateArea::MinuteInput,
-    );
-    render_field(
-        frame,
-        second_area,
-        "Second",
-        app.date_adjustment_second,
-        app.focused_area == FocusedArea::ControlArea
-            && app.focused_edit_date_area == FocusedEditDateArea::SecondInput,
-    );
+    let field_areas: [Rect; 8] = Layout::horizontal([
+        Fill(1),
+        Length(12),
+        Length(12),
+        Length(12),
+        Length(12),
+        Length(12),
+        Length(12),
+        Fill(1),
+    ])
+    .areas(input_row);
+    for ((label, value, field_focused), &area) in form.fields().zip(&field_areas[1..7]) {
+        let widget = Paragraph::new(format!("{value:+}"))
+            .alignment(Alignment::Center)
+            .block(
+                Block::new()
+                    .borders(Borders::ALL)
+                    .title(label)
+                    .title_alignment(Alignment::Center)
+                    .border_style(focus_style(focused && field_focused)),
+            );
+        frame.render_widget(widget, area);
+    }
 }
 
 fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
     let mode_name = app.mode.display_name();
-    let footer_text = format!("{} Mode | Ctrl+h to show keys", mode_name);
+    let footer_text = format!("{mode_name} Mode | Ctrl+h to show keys");
 
     frame.render_widget(Line::from(footer_text).centered(), area);
 }
 
-fn render_edit_single_commit_area(app: &App, frame: &mut Frame, area: Rect) {
-    let Some(commit) = &app.single_commit_target else {
-        return;
-    };
-
+fn render_edit_single_commit_area(form: &SingleCommitForm, frame: &mut Frame, area: Rect) {
+    let commit = &form.commit;
     let vertical = Layout::vertical([Length(3), Length(3), Length(3), Fill(1)]);
     let [info_area, message_area, date_time_area, _] = vertical.areas(area);
-
-    // Render commit info
     let commit_info = format!(
         "Editing Commit: ({}) {}",
         &commit.id.to_string()[..8],
@@ -680,81 +386,45 @@ fn render_edit_single_commit_area(app: &App, frame: &mut Frame, area: Rect) {
         .block(Block::new().borders(Borders::NONE));
     frame.render_widget(info_paragraph, info_area);
 
-    // Render message input
-    let message_focused =
-        app.focused_edit_single_commit_area == FocusedEditSingleCommitArea::MessageInput;
-    let message_text_with_cursor = if message_focused {
-        let mut text = app.single_commit_message_input.clone();
-        let byte_idx = char_to_byte_index(&text, app.single_commit_message_cursor);
-        text.insert(byte_idx, '│');
-        text
-    } else {
-        app.single_commit_message_input.clone()
-    };
+    let [date_area, time_area] = Layout::horizontal([Ratio(1, 2); 2]).areas(date_time_area);
+    render_text_input(
+        frame,
+        message_area,
+        " Commit Message ",
+        &form.message,
+        form.focus == SingleField::Message,
+    );
+    render_text_input(
+        frame,
+        date_area,
+        " Date (YYYY-MM-DD) ",
+        &form.date,
+        form.focus == SingleField::Date,
+    );
+    render_text_input(
+        frame,
+        time_area,
+        " Time (HH:MM:SS) ",
+        &form.time,
+        form.focus == SingleField::Time,
+    );
+}
 
-    let message_paragraph = Paragraph::new(message_text_with_cursor.as_str()).block(
+fn render_text_input(frame: &mut Frame, area: Rect, title: &str, input: &TextInput, focused: bool) {
+    let widget = Paragraph::new(input.display(focused)).block(
         Block::new()
             .borders(Borders::ALL)
-            .title(" Commit Message ")
+            .title(title)
             .title_alignment(Alignment::Center)
-            .border_style(if message_focused {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default()
-            }),
+            .border_style(focus_style(focused)),
     );
-    frame.render_widget(message_paragraph, message_area);
+    frame.render_widget(widget, area);
+}
 
-    let horizontal = Layout::horizontal([Ratio(1, 2); 2]);
-    let [date_input_area, time_input_area] = horizontal.areas(date_time_area);
-
-    // Render date input
-    let date_focused =
-        app.focused_edit_single_commit_area == FocusedEditSingleCommitArea::DateInput;
-    let date_text_with_cursor = if date_focused {
-        let mut text = app.single_commit_date_input.clone();
-        let byte_idx = char_to_byte_index(&text, app.single_commit_date_cursor);
-        text.insert(byte_idx, '│');
-        text
+fn focus_style(focused: bool) -> Style {
+    if focused {
+        Style::default().fg(Color::Yellow)
     } else {
-        app.single_commit_date_input.clone()
-    };
-
-    let date_paragraph = Paragraph::new(date_text_with_cursor.as_str()).block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(" Date (YYYY-MM-DD) ")
-            .title_alignment(Alignment::Center)
-            .border_style(if date_focused {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default()
-            }),
-    );
-    frame.render_widget(date_paragraph, date_input_area);
-
-    // Render time input
-    let time_focused =
-        app.focused_edit_single_commit_area == FocusedEditSingleCommitArea::TimeInput;
-    let time_text_with_cursor = if time_focused {
-        let mut text = app.single_commit_time_input.clone();
-        let byte_idx = char_to_byte_index(&text, app.single_commit_time_cursor);
-        text.insert(byte_idx, '│');
-        text
-    } else {
-        app.single_commit_time_input.clone()
-    };
-
-    let time_paragraph = Paragraph::new(time_text_with_cursor.as_str()).block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(" Time (HH:MM:SS) ")
-            .title_alignment(Alignment::Center)
-            .border_style(if time_focused {
-                Style::default().fg(Color::Yellow)
-            } else {
-                Style::default()
-            }),
-    );
-    frame.render_widget(time_paragraph, time_input_area);
+        Style::default()
+    }
 }

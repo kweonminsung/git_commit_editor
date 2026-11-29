@@ -1,26 +1,41 @@
+use super::forms::{DateForm, SingleCommitForm};
 use crate::git::CommitDetail;
 
-#[derive(Debug, PartialEq, Clone, Copy, Default)]
-pub enum Mode {
+#[derive(Debug, Default)]
+pub(super) enum Mode {
     #[default]
     ViewCommits,
-    EditSingleCommit,
-    EditMultipleMessage,
-    EditMultipleDate,
+    EditSingleCommit(SingleCommitForm),
+    EditMultipleMessage {
+        focus: PaneFocus,
+    },
+    EditMultipleDate {
+        form: DateForm,
+        focus: PaneFocus,
+    },
 }
 impl Mode {
     pub fn display_name(&self) -> &str {
         match self {
-            Mode::ViewCommits => "View",
-            Mode::EditSingleCommit => "Edit Single Commit",
-            Mode::EditMultipleMessage => "Edit Multiple Message",
-            Mode::EditMultipleDate => "Edit Multiple Date",
+            Self::ViewCommits => "View",
+            Self::EditSingleCommit(_) => "Edit Single Commit",
+            Self::EditMultipleMessage { .. } => "Edit Multiple Message",
+            Self::EditMultipleDate { .. } => "Edit Multiple Date",
         }
     }
 
-    pub fn get_key_bindings(&self) -> Vec<(&str, &str)> {
+    pub(super) fn focused_pane(&self) -> Option<PaneFocus> {
         match self {
-            Mode::ViewCommits => vec![
+            Self::EditMultipleMessage { focus } | Self::EditMultipleDate { focus, .. } => {
+                Some(*focus)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn key_bindings(&self) -> Vec<(&str, &str)> {
+        match self {
+            Self::ViewCommits => vec![
                 ("↑ ↓ ← →", "Navigate"),
                 ("Space", "Select"),
                 ("Enter", "Edit"),
@@ -28,12 +43,12 @@ impl Mode {
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Quit"),
             ],
-            Mode::EditSingleCommit => vec![
+            Self::EditSingleCommit(_) => vec![
                 ("Enter", "Save"),
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Cancel"),
             ],
-            Mode::EditMultipleMessage => vec![
+            Self::EditMultipleMessage { .. } => vec![
                 ("Tab", "Switch area"),
                 ("↑ ↓", "Navigate"),
                 ("← →", "Move cursor / Navigate"),
@@ -42,7 +57,7 @@ impl Mode {
                 ("Ctrl+h", "Show keys"),
                 ("Esc | Ctrl+C", "Cancel"),
             ],
-            Mode::EditMultipleDate => vec![
+            Self::EditMultipleDate { .. } => vec![
                 ("Tab", "Switch area"),
                 ("↑ ↓", "Adjust value / Navigate"),
                 ("← →", "Move cursor / Navigate"),
@@ -54,82 +69,14 @@ impl Mode {
     }
 }
 
-#[allow(clippy::enum_variant_names)]
-#[derive(Debug, PartialEq, Default)]
-pub enum FocusedArea {
-    GraphArea,
-    #[default]
-    ControlArea,
-}
-
-#[derive(Debug, PartialEq, Clone, Copy, Default)]
-pub enum FocusedEditMessageArea {
-    #[default]
-    UseRegexCheckbox,
-    SearchAllMatchesCheckbox,
-    CaseSensitiveCheckbox,
-    BeforeInput,
-    AfterInput,
-}
-
-#[allow(clippy::enum_variant_names)]
-#[derive(Debug, PartialEq, Clone, Copy, Default)]
-pub enum FocusedEditSingleCommitArea {
-    #[default]
-    MessageInput,
-    DateInput,
-    TimeInput,
-}
-
-#[allow(clippy::enum_variant_names)]
-#[derive(Debug, PartialEq, Clone, Copy, Default)]
-pub enum FocusedEditDateArea {
-    #[default]
-    YearInput,
-    MonthInput,
-    DayInput,
-    HourInput,
-    MinuteInput,
-    SecondInput,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PaneFocus {
+    List,
+    Form,
 }
 
 #[derive(Debug)]
-pub struct CommitItem {
-    pub selected: bool,
-    pub commit: CommitDetail,
-}
-
-#[macro_export]
-macro_rules! OK_KEY_CODES {
-    () => {
-        (_, KeyCode::Enter | KeyCode::Char(' '))
-    };
-}
-#[macro_export]
-macro_rules! CANCEL_KEY_CODES {
-    () => {
-        (_, KeyCode::Esc)
-            | (
-                KeyModifiers::CONTROL,
-                KeyCode::Char('c') | KeyCode::Char('C'),
-            )
-    };
-}
-#[macro_export]
-macro_rules! HELP_KEY_CODES {
-    () => {
-        (
-            KeyModifiers::CONTROL,
-            KeyCode::Char('H') | KeyCode::Char('h'),
-        )
-    };
-}
-#[macro_export]
-macro_rules! SELECT_ALL_KEY_CODES {
-    () => {
-        (
-            KeyModifiers::CONTROL,
-            KeyCode::Char('a') | KeyCode::Char('A'),
-        )
-    };
+pub(super) struct CommitItem {
+    pub(super) selected: bool,
+    pub(super) commit: CommitDetail,
 }
