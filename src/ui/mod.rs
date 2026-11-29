@@ -7,11 +7,10 @@ use std::io;
 
 use crossterm::{
     event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyEventKind},
-    execute,
+    execute, terminal,
 };
 use futures::StreamExt;
 use git2::Repository;
-use ratatui::crossterm::terminal;
 
 use crate::{error::Error, git};
 use app::{Action, App};
@@ -21,7 +20,7 @@ pub async fn run(repository: &Repository) -> Result<(), Error> {
     let mut app = App::default();
     app.set_commits(git::get_commits(repository)?);
     let mut terminal = ratatui::try_init().map_err(|source| {
-        // Use Ratatui's Crossterm state to detect a partially opened terminal.
+        // Initialization may fail after enabling raw mode.
         if matches!(terminal::is_raw_mode_enabled(), Ok(true)) {
             ratatui::restore();
         }
