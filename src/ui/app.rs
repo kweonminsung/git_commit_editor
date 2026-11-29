@@ -1,21 +1,24 @@
+use gitedit::{CommitDetail, CommitEdit, RewritePlan};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::{
     CommitItem, Mode,
     forms::{DateForm, EditError, MessageForm, SingleCommitForm, SingleField},
-    types::PaneFocus,
+    types::{Direction, PaneFocus},
 };
 use crate::error::Error;
-use crate::git::{CommitDetail, CommitEdit, RewritePlan};
 
 #[cfg(test)]
 mod tests;
 
 #[derive(Debug)]
-pub(super) enum Dialog {
+pub(super) enum Dialog<'repository> {
     EditMode(EditMenu),
     Alert(String),
-    Confirm { plan: RewritePlan, message: String },
+    Confirm {
+        plan: RewritePlan<'repository>,
+        message: String,
+    },
     Help,
 }
 
@@ -33,7 +36,7 @@ impl EditChoice {
 #[derive(Debug)]
 pub(super) struct EditMenu {
     choices: &'static [EditChoice],
-    cursor: usize,
+    selected_index: usize,
 }
 
 impl EditMenu {
@@ -43,36 +46,35 @@ impl EditMenu {
             1 => &EditChoice::ALL[..],
             _ => &EditChoice::ALL[1..],
         };
-        Some(Self { choices, cursor: 0 })
+        Some(Self {
+            choices,
+            selected_index: 0,
+        })
     }
 
     pub(super) fn selected(&self) -> EditChoice {
-        self.choices[self.cursor]
+        self.choices[self.selected_index]
     }
 
     pub(super) fn choices(&self) -> &[EditChoice] {
         self.choices
     }
 
-    fn move_selection(&mut self, key: KeyCode) {
-        self.cursor = match key {
-            KeyCode::Up => (self.cursor + self.choices.len() - 1) % self.choices.len(),
-            KeyCode::Down => (self.cursor + 1) % self.choices.len(),
-            _ => self.cursor,
-        };
+    fn move_selection(&mut self, direction: Direction) {
+        self.selected_index = direction.cycle(self.selected_index, self.choices.len());
     }
 }
 
-pub(super) enum Action {
+pub(super) enum Action<'repository> {
     Prepare(Vec<CommitEdit>),
-    Apply(RewritePlan),
+    Apply(RewritePlan<'repository>),
     Quit,
 }
 
 #[derive(Debug, Default)]
-pub(super) struct App {
+pub(super) struct App<'repository> {
     pub(super) mode: Mode,
-    pub(super) dialog: Option<Dialog>,
+    pub(super) dialog: Option<Dialog<'repository>>,
     pub(super) dialog_scroll: usize,
     pub(super) status: Option<String>,
     pub(super) list_row: usize,
@@ -83,7 +85,7 @@ pub(super) struct App {
     pub(super) message_form: MessageForm,
 }
 
-impl App {
+impl<'repository> App<'repository> {
     pub(super) fn set_commits(&mut self, commits: Vec<CommitDetail>) {
         self.commit_items = commits
             .into_iter()
@@ -97,7 +99,7 @@ impl App {
         self.list_column = 0;
     }
 
-    pub(super) fn handle_key(&mut self, key: KeyEvent) -> Option<Action> {
+    pub(super) fn handle_key(&mut self, key: KeyEvent) -> Option<Action<'repository>> {
         if let Some(dialog) = self.dialog.take() {
             return self.handle_dialog_key(dialog, key);
         }
@@ -116,12 +118,12 @@ impl App {
             (_, KeyCode::F(1)) | (KeyModifiers::CONTROL, KeyCode::Char('h' | 'H')) => {
                 self.dialog = Some(Dialog::Help);
             }
-            (KeyModifiers::CONTROL, KeyCode::Char('a' | 'A')) => {
-                if matches!(self.mode, Mode::ViewCommits) {
-                    let select = self.count_selected_commits() != self.commit_items.len();
-                    for item in &mut self.commit_items {
-                        item.selected = select;
-                    }
+            (KeyModifiers::CONTROL, KeyCode::Char('a' | 'A'))
+                if matches!(self.mode, Mode::ViewCommits) =>
+            {
+                let selected = self.commit_items.iter().any(|item| !item.selected);
+                for item in &mut self.commit_items {
+                    item.selected = selected;
                 }
             }
             (_, KeyCode::Tab | KeyCode::BackTab) => match &mut self.mode {
@@ -159,12 +161,16 @@ impl App {
             },
             (modifiers, KeyCode::Char(_))
                 if modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {}
-            (_, code) => self.handle_mode_key(code),
+            (_, key_code) => self.handle_mode_key(key_code),
         }
         None
     }
 
-    fn handle_dialog_key(&mut self, dialog: Dialog, key: KeyEvent) -> Option<Action> {
+    fn handle_dialog_key(
+        &mut self,
+        dialog: Dialog<'repository>,
+        key: KeyEvent,
+    ) -> Option<Action<'repository>> {
         if is_cancel_key(key) {
             return None;
         }
@@ -188,16 +194,19 @@ impl App {
                 return Some(Action::Apply(plan));
             }
             (Dialog::EditMode(mut menu), KeyCode::Up | KeyCode::Down) => {
-                menu.move_selection(key.code);
+                let direction = if key.code == KeyCode::Up {
+                    Direction::Previous
+                } else {
+                    Direction::Next
+                };
+                menu.move_selection(direction);
                 self.dialog = Some(Dialog::EditMode(menu));
             }
             (Dialog::EditMode(menu), KeyCode::Enter | KeyCode::Char(' ')) => {
                 match menu.selected() {
                     EditChoice::Single => {
-                        let selected = self.selected_commits().next().cloned();
-                        if let Some(commit) = selected {
-                            self.mode = Mode::EditSingleCommit(SingleCommitForm::new(commit));
-                        }
+                        let commit = self.selected_commits().next().cloned()?;
+                        self.mode = Mode::EditSingleCommit(SingleCommitForm::new(commit));
                     }
                     EditChoice::Message => {
                         self.mode = Mode::EditMultipleMessage {
@@ -259,17 +268,16 @@ impl App {
     }
 
     fn navigate_list(&mut self, key: KeyCode) {
-        let last = self.commit_items.len().saturating_sub(1);
+        let last_row = self.commit_items.len().saturating_sub(1);
         let row = &mut self.list_row;
         let column = &mut self.list_column;
         match key {
             KeyCode::Up => *row = row.saturating_sub(1),
-            KeyCode::Down => *row = (*row + 1).min(last),
+            KeyCode::Down => *row = (*row + 1).min(last_row),
             KeyCode::Left => *column = column.saturating_sub(1),
             KeyCode::Right => *column += 1,
-            KeyCode::Home | KeyCode::End => {
-                *row = if key == KeyCode::Home { 0 } else { last };
-            }
+            KeyCode::Home => *row = 0,
+            KeyCode::End => *row = last_row,
             _ => {}
         }
     }
@@ -330,7 +338,7 @@ impl App {
         Ok(edits)
     }
 
-    pub(super) fn confirm_rewrite(&mut self, plan: RewritePlan, edit_count: usize) {
+    pub(super) fn confirm_rewrite(&mut self, plan: RewritePlan<'repository>, edit_count: usize) {
         if plan.is_empty() {
             self.show_alert("No changes to apply.".into());
             return;

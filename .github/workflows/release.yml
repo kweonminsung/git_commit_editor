@@ -25,7 +25,7 @@ jobs:
         id: version
         run: |
           version=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "git_commit_editor") | .version')
+            jq -er '.packages[] | select(.name == "gitedit") | .version')
           if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "v$version" ]]; then
             printf 'Tag %s must match Cargo version v%s\n' "$GITHUB_REF_NAME" "$version" >&2
             exit 1
@@ -84,9 +84,9 @@ jobs:
 
       - name: Run E2E tests against the packaged binary
         run: |
-          name="gitedit-v$VERSION-$TARGET"
-          tar -xzf "target/dist/$name.tar.gz" -C "$RUNNER_TEMP"
-          bash tests/e2e/run_e2e_test.sh "$RUNNER_TEMP/$name/gitedit"
+          package_name="gitedit-v$VERSION-$TARGET"
+          tar -xzf "target/dist/$package_name.tar.gz" -C "$RUNNER_TEMP"
+          bash tests/e2e/run_e2e_test.sh "$RUNNER_TEMP/$package_name/gitedit"
         env:
           TMPDIR: ${{ runner.temp }}
 
@@ -154,9 +154,9 @@ jobs:
       - name: Resolve release notes
         id: notes
         run: |
-          notes="build/releases/$VERSION.md"
-          if [[ -s $notes ]]; then
-            printf 'path=%s\ngenerate=false\n' "$notes" >> "$GITHUB_OUTPUT"
+          notes_path="build/releases/$VERSION.md"
+          if [[ -s $notes_path ]]; then
+            printf 'path=%s\ngenerate=false\n' "$notes_path" >> "$GITHUB_OUTPUT"
           else
             printf 'generate=true\n' >> "$GITHUB_OUTPUT"
           fi

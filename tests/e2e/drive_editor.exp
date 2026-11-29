@@ -1,6 +1,6 @@
 # Drive the real keyboard flows and wait for the visible state at each step.
 set timeout 10
-lassign $argv binary repo log_path scenario
+lassign $argv binary repository log_path scenario
 set arguments [lrange $argv 4 end]
 log_user 0
 log_file -a $log_path
@@ -23,33 +23,33 @@ proc wait_for {text} {
     }
 }
 
-proc select_commits {screen targets} {
+proc select_commits {screen target_oids} {
     # The full initial frame lists every fixture commit. Read its order because
     # independent branches can appear in any valid topological order.
-    set rows {}
-    foreach {match oid} [regexp -all -inline {\(([0-9a-f]{8})\)} $screen] {
-        lappend rows $oid
+    set short_oids {}
+    foreach {_ oid} [regexp -all -inline {\(([0-9a-f]{8})\)} $screen] {
+        lappend short_oids $oid
     }
-    set cursor [expr {[llength $rows] - 1}]
-    foreach target $targets {
-        set row [lsearch -exact $rows [string range $target 0 7]]
+    set cursor_row [expr {[llength $short_oids] - 1}]
+    foreach target_oid $target_oids {
+        set row [lsearch -exact $short_oids [string range $target_oid 0 7]]
         if {$row == -1} {
-            error "Commit $target was missing from the initial list ($rows)"
+            error "Commit $target_oid was missing from the initial list ($short_oids)"
         }
-        if {$row < $cursor} {
-            send_keys [string repeat "\033\[A" [expr {$cursor - $row}]]
+        if {$row < $cursor_row} {
+            send_keys [string repeat "\033\[A" [expr {$cursor_row - $row}]]
         } else {
-            send_keys [string repeat "\033\[B" [expr {$row - $cursor}]]
+            send_keys [string repeat "\033\[B" [expr {$row - $cursor_row}]]
         }
         send_keys " "
-        set cursor $row
+        set cursor_row $row
     }
 }
 
-proc choose_mode {moves form_label} {
+proc choose_mode {move_count form_label} {
     send_keys "\r"
     wait_for "Select Edit Mode"
-    send_keys "[string repeat "\033\[B" $moves]\r"
+    send_keys "[string repeat "\033\[B" $move_count]\r"
     wait_for $form_label
 }
 
@@ -74,14 +74,14 @@ proc wait_for_exit {} {
 if {[catch {
     set command [list $binary]
     if {$scenario ne "empty_repository"} {
-        lappend command $repo
+        lappend command $repository
     }
-    set size {36 140}
+    set terminal_size {36 140}
     if {$scenario eq "narrow_confirm"} {
-        set size {10 32}
+        set terminal_size {10 32}
         set env(NO_COLOR) 1
     }
-    spawn -noecho sh -c {stty rows "$1" cols "$2" && shift 2 && exec "$@"} gitedit-pty {*}$size {*}$command
+    spawn -noecho sh -c {stty rows "$1" cols "$2" && shift 2 && exec "$@"} gitedit-pty {*}$terminal_size {*}$command
     match_max -i $spawn_id 65536
     set screen [wait_for "F1 Help"]
     if {[string first "\033\[?2004h" $screen] == -1} {
@@ -96,14 +96,14 @@ if {[catch {
             send_keys "\r"
         }
         paste_message {
-            set target [lindex $arguments 0]
-            select_commits $screen [list $target]
+            set target_oid [lindex $arguments 0]
+            select_commits $screen [list $target_oid]
             choose_mode 0 "Editing Commit:"
             send_keys " first paste line\rsecond paste line\r "
             wait_for "Ctrl+S Apply"
             send_keys "\003\003"
             wait_for "Commits"
-            if {[exec git -C $repo rev-parse HEAD 2>@ stderr] ne $target} {
+            if {[exec git -C $repository rev-parse HEAD 2>@ stderr] ne $target_oid} {
                 error "Unbracketed paste applied an edit"
             }
             choose_mode 0 "Editing Commit:"
@@ -124,11 +124,11 @@ if {[catch {
             wait_for "Commits"
         }
         single_message - cancel_rewrite - ref_conflict {
-            set target [lindex $arguments 0]
-            select_commits $screen [list $target]
+            set target_oid [lindex $arguments 0]
+            select_commits $screen [list $target_oid]
             choose_mode 0 "Editing Commit:"
             send_keys " edited\r"
-            wait_for "Apply changes to commit [string range $target 0 7]?"
+            wait_for "Apply changes to commit [string range $target_oid 0 7]?"
 
             switch -- $scenario {
                 single_message {
@@ -142,8 +142,8 @@ if {[catch {
                 ref_conflict {
                     wait_for "3 commits rewritten"
                     wait_for "2 local branches updated"
-                    set old_feature [lindex $arguments 1]
-                    exec git -C $repo update-ref refs/heads/feature $target $old_feature 2>@ stderr
+                    set old_feature_oid [lindex $arguments 1]
+                    exec git -C $repository update-ref refs/heads/feature $target_oid $old_feature_oid 2>@ stderr
                     send_keys "\023"
                     wait_for "Failed to apply changes:"
                     send_keys "\003\003"
@@ -152,11 +152,11 @@ if {[catch {
             }
         }
         single_date {
-            set target [lindex $arguments 0]
-            select_commits $screen [list $target]
+            set target_oid [lindex $arguments 0]
+            select_commits $screen [list $target_oid]
             choose_mode 0 "Editing Commit:"
             send_keys "\033\[B\1770\033\[B\1779\r"
-            wait_for "Apply changes to commit [string range $target 0 7]?"
+            wait_for "Apply changes to commit [string range $target_oid 0 7]?"
             send_keys "\023"
             wait_for "Commits"
         }
@@ -173,9 +173,9 @@ if {[catch {
             choose_mode 0 "Replaced By"
             send_keys " [string repeat "\033\[B" 3]\[\033\[Bchore: \$1\r"
             wait_for "Invalid search pattern:"
-            set tip [exec git -C $repo rev-parse HEAD 2>@ stderr]
-            if {$tip ne [lindex $arguments 0]} {
-                error "Invalid regex changed the branch tip to $tip"
+            set tip_oid [exec git -C $repository rev-parse HEAD 2>@ stderr]
+            if {$tip_oid ne [lindex $arguments 0]} {
+                error "Invalid regex changed the branch tip to $tip_oid"
             }
             send_keys "\003"
             send_keys "\033\[A\177"

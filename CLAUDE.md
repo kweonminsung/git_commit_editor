@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-`gitedit` is a Rust terminal application that edits messages and dates in local
-Git history. It reads and writes commit objects with `git2` and applies branch
-updates with the Git CLI.
+`gitedit` is a Rust terminal application and library for editing messages and
+dates in local Git history. It reads and writes commit objects with `git2` and
+applies branch updates with the Git CLI.
 
 ## Working rules
 
@@ -43,7 +43,7 @@ updates with the Git CLI.
   dependency, and project imports in that order. Use named imports and
   re-exports. Tests may use `super::*` for the module under test.
 - Import types and traits by name. Call functions from another module through
-  their owner, as in `git::get_commits`. Use `crate::` across top-level module
+  their owner, as in `text::width`. Use `crate::` across top-level module
   boundaries and reserve `super::` for nearby module internals and tests.
 - Keep imported names as declared and qualify collisions with the module,
   as in `io::Error`. Reserve `as _` for a trait imported for method resolution.
@@ -73,6 +73,8 @@ updates with the Git CLI.
   `render_` for presentation. `RewritePlan::prepare` builds a plan and
   `RewritePlan::apply` writes objects and updates refs. Use `From` or
   `TryFrom` for conversions derived solely from the input value.
+- Render functions that draw into a frame take `frame` first, then `area`
+  when supplied, followed by the data and view options.
 - Keep entry points separate when their scope, side effects, error guarantees,
   or lifetimes differ. Share implementation where those contracts match.
   Avoid dummy flags, empty values, and pass-through helpers added solely to

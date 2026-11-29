@@ -23,40 +23,40 @@ case "$target" in
         ;;
 esac
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/gitedit-release.XXXXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/gitedit-release.XXXXXXXX")
+trap 'rm -rf -- "$work_dir"' EXIT
 
 export LIBZ_SYS_STATIC=1
 features=git2/vendored-libgit2
 cargo build --locked --release --target "$target" --features "$features" --bin gitedit
-cargo metadata --locked --format-version 1 --filter-platform "$target" --features "$features" > "$work/metadata.json"
-version=$(python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "git_commit_editor"))' < "$work/metadata.json")
-target_dir=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])' < "$work/metadata.json")
+cargo metadata --locked --format-version 1 --filter-platform "$target" --features "$features" > "$work_dir/metadata.json"
+version=$(python3 -c 'import json, sys; print(next(package["version"] for package in json.load(sys.stdin)["packages"] if package["name"] == "gitedit"))' < "$work_dir/metadata.json")
+target_dir=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])' < "$work_dir/metadata.json")
 binary="$target_dir/$target/release/gitedit"
-name="gitedit-v$version-$target"
-stage="$work/stage/$name"
+package_name="gitedit-v$version-$target"
+stage_dir="$work_dir/stage/$package_name"
 
-mkdir -p "$stage" "$work/extracted" "$target_dir/dist"
-install -m 755 "$binary" "$stage/gitedit"
-install -m 644 build/PACKAGE.md "$stage/README.md"
-install -m 644 LICENSE "$stage/LICENSE"
+mkdir -p "$stage_dir" "$work_dir/extracted" "$target_dir/dist"
+install -m 755 "$binary" "$stage_dir/gitedit"
+install -m 644 build/PACKAGE.md "$stage_dir/README.md"
+install -m 644 LICENSE "$stage_dir/LICENSE"
 cargo about generate --locked --fail --target "$target" --features "$features" \
-    --config build/about.toml build/about.hbs --output-file "$stage/THIRD_PARTY_LICENSES.html"
+    --config build/about.toml build/about.hbs --output-file "$stage_dir/THIRD_PARTY_LICENSES.html"
 
-python3 - "$work/metadata.json" "$stage" <<'PY'
+python3 - "$work_dir/metadata.json" "$stage_dir" <<'PY'
 import json
 from pathlib import Path
 import shutil
 import sys
 
 packages = json.loads(Path(sys.argv[1]).read_text())["packages"]
-stage = Path(sys.argv[2])
+stage_dir = Path(sys.argv[2])
 for crate, relative_path, notice in [
     ("libgit2-sys", "libgit2/COPYING", "libgit2-COPYING"),
     ("libz-sys", "src/zlib/LICENSE", "zlib-LICENSE"),
 ]:
-    manifest = next(package["manifest_path"] for package in packages if package["name"] == crate)
-    shutil.copyfile(Path(manifest).parent / relative_path, stage / notice)
+    manifest_path = next(package["manifest_path"] for package in packages if package["name"] == crate)
+    shutil.copyfile(Path(manifest_path).parent / relative_path, stage_dir / notice)
 PY
 
 if [[ $target == *-linux-musl ]]; then
@@ -66,13 +66,13 @@ if [[ $target == *-linux-musl ]]; then
         printf 'The Linux release binary must link statically.\n' >&2
         exit 1
     fi
-    install -m 644 /usr/share/doc/musl/copyright "$stage/musl-COPYRIGHT"
+    install -m 644 /usr/share/doc/musl/copyright "$stage_dir/musl-COPYRIGHT"
 fi
 
-archive="$work/$name.tar.gz"
-COPYFILE_DISABLE=1 tar -C "$work/stage" -czf "$archive" "$name"
-tar -xzf "$archive" -C "$work/extracted"
-packaged_binary="$work/extracted/$name/gitedit"
+archive="$work_dir/$package_name.tar.gz"
+COPYFILE_DISABLE=1 tar -C "$work_dir/stage" -czf "$archive" "$package_name"
+tar -xzf "$archive" -C "$work_dir/extracted"
+packaged_binary="$work_dir/extracted/$package_name/gitedit"
 cmp "$binary" "$packaged_binary"
 reported_version=$("$packaged_binary" --version)
 if [[ $reported_version != *" $version" ]]; then
@@ -82,4 +82,4 @@ fi
 "$packaged_binary" --help >/dev/null
 
 mv "$archive" "$target_dir/dist/"
-printf '%s\n' "$target_dir/dist/$name.tar.gz"
+printf '%s\n' "$target_dir/dist/$package_name.tar.gz"

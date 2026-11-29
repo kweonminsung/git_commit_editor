@@ -1,11 +1,12 @@
 use std::borrow::Cow;
 
 use chrono::{DateTime, Months, NaiveDateTime, ParseError, TimeDelta, Timelike, Utc};
+use gitedit::{CommitDates, CommitDetail, CommitEdit};
 use ratatui::crossterm::event::KeyCode;
 use regex::{NoExpand, Regex, RegexBuilder};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::git::{CommitDates, CommitDetail, CommitEdit};
+use super::types::Direction;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum EditError {
@@ -22,13 +23,13 @@ pub(super) enum EditError {
 #[derive(Debug, Default)]
 pub(super) struct TextInput {
     text: String,
-    cursor: usize,
+    cursor_byte_index: usize,
 }
 
 impl TextInput {
     fn new(text: String) -> Self {
         Self {
-            cursor: text.len(),
+            cursor_byte_index: text.len(),
             text,
         }
     }
@@ -39,17 +40,18 @@ impl TextInput {
 
     fn handle_key(&mut self, key: KeyCode) {
         match key {
-            KeyCode::Left => self.cursor = self.previous_character(),
-            KeyCode::Right => self.cursor = self.next_character(),
-            KeyCode::Home => self.cursor = self.line_start(),
-            KeyCode::End => self.cursor = self.line_end(),
+            KeyCode::Left => self.cursor_byte_index = self.previous_grapheme_index(),
+            KeyCode::Right => self.cursor_byte_index = self.next_grapheme_index(),
+            KeyCode::Home => self.cursor_byte_index = self.line_start(),
+            KeyCode::End => self.cursor_byte_index = self.line_end(),
             KeyCode::Backspace => {
-                let from = self.previous_character();
-                self.text.drain(from..self.cursor);
-                self.cursor = from;
+                let previous_index = self.previous_grapheme_index();
+                self.text.drain(previous_index..self.cursor_byte_index);
+                self.cursor_byte_index = previous_index;
             }
             KeyCode::Delete => {
-                self.text.drain(self.cursor..self.next_character());
+                self.text
+                    .drain(self.cursor_byte_index..self.next_grapheme_index());
             }
             KeyCode::Char(character) => self.insert(character.encode_utf8(&mut [0; 4])),
             _ => {}
@@ -57,66 +59,68 @@ impl TextInput {
     }
 
     pub(super) fn cursor_byte_index(&self) -> usize {
-        self.cursor
+        self.cursor_byte_index
     }
 
     fn insert(&mut self, text: &str) {
-        self.text.insert_str(self.cursor, text);
-        self.cursor += text.len();
+        self.text.insert_str(self.cursor_byte_index, text);
+        self.cursor_byte_index += text.len();
     }
 
-    fn previous_character(&self) -> usize {
-        self.text[..self.cursor]
+    fn previous_grapheme_index(&self) -> usize {
+        self.text[..self.cursor_byte_index]
             .grapheme_indices(true)
             .next_back()
             .map_or(0, |(index, _)| index)
     }
 
-    fn next_character(&self) -> usize {
-        self.cursor
-            + self.text[self.cursor..]
+    fn next_grapheme_index(&self) -> usize {
+        self.cursor_byte_index
+            + self.text[self.cursor_byte_index..]
                 .graphemes(true)
                 .next()
                 .map_or(0, str::len)
     }
 
     fn line_start(&self) -> usize {
-        self.text[..self.cursor]
+        self.text[..self.cursor_byte_index]
             .rfind('\n')
             .map_or(0, |index| index + 1)
     }
 
     fn line_end(&self) -> usize {
-        self.text[self.cursor..]
+        self.text[self.cursor_byte_index..]
             .find('\n')
-            .map_or(self.text.len(), |index| self.cursor + index)
+            .map_or(self.text.len(), |index| self.cursor_byte_index + index)
     }
 
-    fn move_line(&mut self, upwards: bool) -> bool {
-        let start = self.line_start();
-        let end = self.line_end();
-        let (next_start, next_end) = if upwards && start > 0 {
-            let end = start - 1;
-            (
-                self.text[..end].rfind('\n').map_or(0, |index| index + 1),
-                end,
-            )
-        } else if !upwards && end < self.text.len() {
-            let start = end + 1;
-            (
-                start,
-                self.text[start..]
+    fn move_cursor_line(&mut self, direction: Direction) -> bool {
+        let line_start = self.line_start();
+        let line_end = self.line_end();
+        let (target_start, target_end) = match direction {
+            Direction::Previous if line_start > 0 => {
+                let target_end = line_start - 1;
+                let target_start = self.text[..target_end]
+                    .rfind('\n')
+                    .map_or(0, |index| index + 1);
+                (target_start, target_end)
+            }
+            Direction::Next if line_end < self.text.len() => {
+                let target_start = line_end + 1;
+                let target_end = self.text[target_start..]
                     .find('\n')
-                    .map_or(self.text.len(), |index| start + index),
-            )
-        } else {
-            return false;
+                    .map_or(self.text.len(), |index| target_start + index);
+                (target_start, target_end)
+            }
+            _ => return false,
         };
-        let column = self.text[start..self.cursor].graphemes(true).count();
-        self.cursor = self.text[next_start..next_end]
+        let column = self.text[line_start..self.cursor_byte_index]
+            .graphemes(true)
+            .count();
+        self.cursor_byte_index = self.text[target_start..target_end]
             .grapheme_indices(true)
             .nth(column)
-            .map_or(next_end, |(index, _)| next_start + index);
+            .map_or(target_end, |(index, _)| target_start + index);
         true
     }
 }
@@ -140,7 +144,7 @@ pub(super) struct SingleCommitForm {
 impl SingleCommitForm {
     pub(super) fn new(commit: CommitDetail) -> Self {
         Self {
-            message: TextInput::new(commit.message.as_deref().unwrap_or_default().to_string()),
+            message: TextInput::new(commit.message.as_deref().unwrap_or_default().to_owned()),
             date: TextInput::new(commit.committer_date.format("%Y-%m-%d").to_string()),
             time: TextInput::new(commit.committer_date.format("%H:%M:%S").to_string()),
             commit,
@@ -149,18 +153,20 @@ impl SingleCommitForm {
     }
 
     pub(super) fn handle_key(&mut self, key: KeyCode) {
-        match key {
-            KeyCode::Up | KeyCode::Down
-                if self.focus == SingleField::Message
-                    && self.message.move_line(key == KeyCode::Up) => {}
-            KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {
-                let fields = [SingleField::Message, SingleField::Date, SingleField::Time];
-                let backwards = matches!(key, KeyCode::Up | KeyCode::BackTab);
-                self.focus = fields[cycle(self.focus as usize, fields.len(), backwards)];
-            }
-            KeyCode::Char(' ') if self.focus != SingleField::Message => {}
-            _ => self.focused_input().handle_key(key),
+        let direction = match key {
+            KeyCode::Up | KeyCode::BackTab => Direction::Previous,
+            KeyCode::Down | KeyCode::Tab => Direction::Next,
+            KeyCode::Char(' ') if self.focus != SingleField::Message => return,
+            _ => return self.focused_input().handle_key(key),
+        };
+        if matches!(key, KeyCode::Up | KeyCode::Down)
+            && self.focus == SingleField::Message
+            && self.message.move_cursor_line(direction)
+        {
+            return;
         }
+        let fields = [SingleField::Message, SingleField::Date, SingleField::Time];
+        self.focus = fields[direction.cycle(self.focus as usize, fields.len())];
     }
 
     pub(super) fn paste(&mut self, text: &str) {
@@ -180,7 +186,7 @@ impl SingleCommitForm {
     }
 
     pub(super) fn prepare_edit(&self) -> Result<Option<CommitEdit>, EditError> {
-        let input = format!("{} {}", self.date.text, self.time.text);
+        let input = format!("{} {}", self.date.as_str(), self.time.as_str());
         let date = NaiveDateTime::parse_from_str(&input, "%Y-%m-%d %H:%M:%S")?.and_utc();
         if date.nanosecond() >= 1_000_000_000 {
             return Err(EditError::LeapSecond);
@@ -189,8 +195,9 @@ impl SingleCommitForm {
             author: date,
             committer: date,
         });
-        let original = self.commit.message.as_deref().unwrap_or_default();
-        let message = (self.message.text != original).then(|| self.message.text.clone());
+        let original_message = self.commit.message.as_deref().unwrap_or_default();
+        let input_message = self.message.as_str();
+        let message = (input_message != original_message).then(|| input_message.to_owned());
         Ok(
             (message.is_some() || dates.is_some()).then_some(CommitEdit {
                 id: self.commit.id,
@@ -223,19 +230,9 @@ pub(super) struct MessageForm {
 
 impl MessageForm {
     pub(super) fn handle_key(&mut self, key: KeyCode) {
-        if matches!(key, KeyCode::Up | KeyCode::Down) {
-            let fields = [
-                MessageField::UseRegex,
-                MessageField::SearchAll,
-                MessageField::CaseSensitive,
-                MessageField::Before,
-                MessageField::After,
-            ];
-            self.focus = fields[cycle(self.focus as usize, fields.len(), key == KeyCode::Up)];
-            return;
-        }
-
         match (self.focus, key) {
+            (_, KeyCode::Up) => self.move_focus(Direction::Previous),
+            (_, KeyCode::Down) => self.move_focus(Direction::Next),
             (MessageField::UseRegex, KeyCode::Char(' ')) => self.use_regex = !self.use_regex,
             (MessageField::SearchAll, KeyCode::Char(' ')) => self.search_all = !self.search_all,
             (MessageField::CaseSensitive, KeyCode::Char(' ')) => {
@@ -245,6 +242,17 @@ impl MessageForm {
             (MessageField::After, _) => self.after.handle_key(key),
             _ => {}
         }
+    }
+
+    fn move_focus(&mut self, direction: Direction) {
+        let fields = [
+            MessageField::UseRegex,
+            MessageField::SearchAll,
+            MessageField::CaseSensitive,
+            MessageField::Before,
+            MessageField::After,
+        ];
+        self.focus = fields[direction.cycle(self.focus as usize, fields.len())];
     }
 
     pub(super) fn paste(&mut self, text: &str) {
@@ -257,64 +265,83 @@ impl MessageForm {
     }
 
     pub(super) fn compile_filter(&self) -> Result<Option<MessageFilter<'_>>, EditError> {
-        if self.before.text.is_empty() {
+        let search_pattern = self.before.as_str();
+        if search_pattern.is_empty() {
             return Ok(None);
         }
 
         let pattern = if self.use_regex {
-            Cow::Borrowed(self.before.text.as_str())
+            Cow::Borrowed(search_pattern)
         } else {
-            Cow::Owned(regex::escape(&self.before.text))
+            Cow::Owned(regex::escape(search_pattern))
         };
         let regex = RegexBuilder::new(&pattern)
             .case_insensitive(!self.case_sensitive)
             .build()?;
+        let replacement = if self.use_regex {
+            Replacement::WithCaptures(self.after.as_str())
+        } else {
+            Replacement::Literal(self.after.as_str())
+        };
         Ok(Some(MessageFilter {
             regex,
-            replacement: self.after.as_str(),
-            expand_captures: self.use_regex,
+            replacement,
             limit: usize::from(!self.search_all),
         }))
     }
 }
 
+enum Replacement<'a> {
+    WithCaptures(&'a str),
+    Literal(&'a str),
+}
+
 pub(super) struct MessageFilter<'a> {
     regex: Regex,
-    replacement: &'a str,
-    expand_captures: bool,
+    replacement: Replacement<'a>,
     limit: usize,
 }
 
 impl MessageFilter<'_> {
     pub(super) fn changed_message<'a>(&self, message: Option<&'a str>) -> Option<Cow<'a, str>> {
         let message = message?;
-        let replacement = if self.expand_captures {
-            self.regex.replacen(message, self.limit, self.replacement)
-        } else {
-            self.regex
-                .replacen(message, self.limit, NoExpand(self.replacement))
+        let changed_message = match self.replacement {
+            Replacement::WithCaptures(replacement) => {
+                self.regex.replacen(message, self.limit, replacement)
+            }
+            Replacement::Literal(replacement) => {
+                self.regex
+                    .replacen(message, self.limit, NoExpand(replacement))
+            }
         };
-        (replacement != message).then_some(replacement)
+        (changed_message != message).then_some(changed_message)
     }
 }
 
 #[derive(Debug, Default)]
 pub(super) struct DateForm {
     adjustments: [i32; 6],
-    focus: usize,
+    focused_index: usize,
 }
 
 impl DateForm {
     pub(super) fn handle_key(&mut self, key: KeyCode) {
         match key {
             KeyCode::Left | KeyCode::Right => {
-                self.focus = cycle(self.focus, self.adjustments.len(), key == KeyCode::Left);
+                let direction = if key == KeyCode::Left {
+                    Direction::Previous
+                } else {
+                    Direction::Next
+                };
+                self.focused_index = direction.cycle(self.focused_index, self.adjustments.len());
             }
             KeyCode::Up => {
-                self.adjustments[self.focus] = self.adjustments[self.focus].saturating_add(1)
+                let adjustment = &mut self.adjustments[self.focused_index];
+                *adjustment = adjustment.saturating_add(1);
             }
             KeyCode::Down => {
-                self.adjustments[self.focus] = self.adjustments[self.focus].saturating_sub(1)
+                let adjustment = &mut self.adjustments[self.focused_index];
+                *adjustment = adjustment.saturating_sub(1);
             }
             _ => {}
         }
@@ -325,7 +352,7 @@ impl DateForm {
             .into_iter()
             .zip(self.adjustments)
             .enumerate()
-            .map(|(index, (label, value))| (label, value, index == self.focus))
+            .map(|(index, (label, value))| (label, value, index == self.focused_index))
     }
 
     pub(super) fn changed_dates(
@@ -356,15 +383,8 @@ impl DateForm {
     }
 }
 
-fn cycle(index: usize, len: usize, backwards: bool) -> usize {
-    let step = if backwards { len - 1 } else { 1 };
-    (index + step) % len
-}
-
 #[cfg(test)]
 mod tests {
-    use git2::Oid;
-
     use super::*;
 
     #[test]
@@ -409,7 +429,7 @@ mod tests {
     fn single_commit_requires_input_to_replace_an_unavailable_message() {
         let date = DateTime::from_timestamp(1_000_000_000, 0).unwrap();
         let commit = CommitDetail {
-            id: Oid::zero(),
+            id: "0".repeat(40).parse().unwrap(),
             branch_names: Vec::new(),
             committer_date: date,
             author_timestamp: date.timestamp(),
@@ -430,7 +450,7 @@ mod tests {
             .unwrap()
             .to_utc();
         let commit = CommitDetail {
-            id: Oid::zero(),
+            id: "0".repeat(40).parse().unwrap(),
             branch_names: Vec::new(),
             committer_date: committer,
             author_timestamp: author.timestamp(),
@@ -459,7 +479,7 @@ mod tests {
         let commit = |input| {
             let date = date(input);
             CommitDetail {
-                id: Oid::zero(),
+                id: "0".repeat(40).parse().unwrap(),
                 branch_names: Vec::new(),
                 message: Some(String::new()),
                 committer_date: date,

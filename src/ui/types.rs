@@ -1,5 +1,6 @@
+use gitedit::CommitDetail;
+
 use super::forms::{DateForm, SingleCommitForm};
-use crate::git::CommitDetail;
 
 #[derive(Debug, Default)]
 pub(super) enum Mode {
@@ -77,6 +78,22 @@ impl Mode {
 pub(super) enum PaneFocus {
     List,
     Form,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Direction {
+    Previous,
+    Next,
+}
+
+impl Direction {
+    pub(super) fn cycle(self, index: usize, count: usize) -> usize {
+        let step = match self {
+            Self::Previous => count - 1,
+            Self::Next => 1,
+        };
+        (index + step) % count
+    }
 }
 
 #[derive(Debug)]

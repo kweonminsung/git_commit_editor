@@ -1,18 +1,17 @@
 use chrono::{DateTime, Utc};
-use git2::Oid;
+use gitedit::CommitDetail;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 
-use super::*;
-use crate::git::CommitDetail;
-use crate::ui::{
+use super::super::{
     app::Dialog,
     forms::{MessageField, SingleCommitForm},
 };
+use super::*;
 
 fn commit(id: u8, message: &str) -> CommitDetail {
     let date = DateTime::<Utc>::from_timestamp(1_000_000_000, 0).unwrap();
     CommitDetail {
-        id: Oid::from_bytes(&[id; 20]).unwrap(),
+        id: format!("{id:02x}").repeat(20).parse().unwrap(),
         branch_names: Vec::new(),
         message: Some(message.into()),
         committer_date: date,
@@ -20,11 +19,11 @@ fn commit(id: u8, message: &str) -> CommitDetail {
     }
 }
 
-fn screen(app: &App, columns: u16, rows: u16) -> (String, DrawState) {
+fn screen(app: &App<'_>, columns: u16, rows: u16) -> (String, RenderState) {
     let mut terminal = Terminal::new(TestBackend::new(columns, rows)).unwrap();
     let mut state = None;
     terminal
-        .draw(|frame| state = Some(super::draw(app, frame)))
+        .draw(|frame| state = Some(super::render(frame, app)))
         .unwrap();
     (terminal.backend().to_string(), state.unwrap())
 }
@@ -36,7 +35,7 @@ fn long_subject_scrolls_by_display_cells() {
     app.list_column = usize::MAX;
     let (view, state) = screen(&app, 80, 24);
     assert!(view.contains("-TAIL"), "{view}");
-    assert!(state.list.unwrap().column > 80);
+    assert!(state.list_scroll.unwrap().column > 80);
 }
 
 #[test]
@@ -53,7 +52,7 @@ fn list_keeps_its_first_row_while_moving_inside_the_viewport() {
         view.contains("(01010101)") && view.contains(" | message 1"),
         "{view}"
     );
-    assert_eq!(state.list.unwrap().top, 0);
+    assert_eq!(state.list_scroll.unwrap().top, 0);
 }
 
 #[test]
@@ -70,7 +69,7 @@ fn commit_rows_use_background_highlights_with_one_cell_of_padding() {
     let mut terminal = Terminal::new(TestBackend::new(32, 10)).unwrap();
     terminal
         .draw(|frame| {
-            super::draw(&app, frame);
+            super::render(frame, &app);
         })
         .unwrap();
     let buffer = terminal.backend().buffer();

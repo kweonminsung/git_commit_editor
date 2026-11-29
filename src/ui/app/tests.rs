@@ -1,12 +1,11 @@
 use chrono::{DateTime, Utc};
-use git2::Oid;
 
 use super::*;
 
 fn commit(id: u8, message: &str) -> CommitDetail {
     let date = DateTime::<Utc>::from_timestamp(1_000_000_000, 0).unwrap();
     CommitDetail {
-        id: Oid::from_bytes(&[id; 20]).unwrap(),
+        id: format!("{id:02x}").repeat(20).parse().unwrap(),
         branch_names: Vec::new(),
         message: Some(message.into()),
         committer_date: date,
@@ -14,7 +13,7 @@ fn commit(id: u8, message: &str) -> CommitDetail {
     }
 }
 
-fn send_keys(app: &mut App, keys: &[KeyCode]) {
+fn send_keys(app: &mut App<'_>, keys: &[KeyCode]) {
     for &key in keys {
         assert!(
             app.handle_key(KeyEvent::new(key, KeyModifiers::NONE))
@@ -23,7 +22,7 @@ fn send_keys(app: &mut App, keys: &[KeyCode]) {
     }
 }
 
-fn single_editor(app: &App) -> &SingleCommitForm {
+fn single_editor<'app>(app: &'app App<'_>) -> &'app SingleCommitForm {
     let Mode::EditSingleCommit(form) = &app.mode else {
         panic!("expected single edit mode");
     };
@@ -101,9 +100,9 @@ fn edit_menu_only_cycles_applicable_modes() {
     let mut menu = EditMenu::new(2).unwrap();
     assert_eq!(menu.choices(), &[EditChoice::Message, EditChoice::Date]);
     assert_eq!(menu.selected(), EditChoice::Message);
-    menu.move_selection(KeyCode::Up);
+    menu.move_selection(Direction::Previous);
     assert_eq!(menu.selected(), EditChoice::Date);
-    menu.move_selection(KeyCode::Down);
+    menu.move_selection(Direction::Next);
     assert_eq!(menu.selected(), EditChoice::Message);
 }
 
