@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use chrono::{DateTime, Months, NaiveDateTime, ParseError, TimeDelta, Timelike, Utc};
-use crossterm::event::KeyCode;
+use ratatui::crossterm::event::KeyCode;
 use regex::{NoExpand, Regex, RegexBuilder};
 use unicode_segmentation::UnicodeSegmentation;
 
