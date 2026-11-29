@@ -1,78 +1,62 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-# E2E automated test runner
-# Runs full test cycle: setup -> run editor with automation -> capture -> compare
-#
-# Usage:
-#   bash run_e2e_test.sh case1    # Run automated test for case1
-#   bash run_e2e_test.sh case2    # Run automated test for case2
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "$script_dir/../.."
 
-cd "$(dirname "$0")"
-
-SCRIPT_DIR=$(pwd)
-TEST_REPO_DIR="$SCRIPT_DIR/test_repo"
-PROJECT_ROOT="$SCRIPT_DIR/../.."
-
-if [ -z "$1" ]; then
-    echo "Error: case name is required"
-    echo "Usage: $0 <case_name>"
-    echo "Available cases: case1, case2, case3, case4"
-    exit 1
+if [[ $# -ne 0 ]]; then
+    printf 'Usage: bash scripts/e2e/run_e2e_test.sh\n' >&2
+    exit 2
 fi
 
-CASE_NAME="$1"
-
-echo "=========================================="
-echo "Running E2E test: $CASE_NAME"
-echo "=========================================="
-echo ""
-
-# Step 1: Setup test repository
-echo "[1/4] Setting up test repository..."
-bash setup_test.sh "$CASE_NAME"
-if [ $? -ne 0 ]; then
-    echo "Error: Failed to setup test case"
-    exit 1
-fi
-echo ""
-
-# Step 2: Run editor with automation
-echo "[2/4] Running editor with automation..."
-cd "$PROJECT_ROOT"
-
-if command -v expect &> /dev/null; then
-    expect "$SCRIPT_DIR/${CASE_NAME}.exp" "$TEST_REPO_DIR"
-    if [ $? -ne 0 ]; then
-        echo "Error: Editor automation failed"
+for command in cargo git expect; do
+    if ! command -v "$command" >/dev/null; then
+        printf 'E2E tests require %s on PATH.\n' "$command" >&2
         exit 1
     fi
-else
-    echo "Error: 'expect' not found"
-    echo "Install expect to run automated tests"
+done
+
+target_dir=${CARGO_TARGET_DIR:-target}
+cargo build --locked --bin gitedit --target-dir "$target_dir"
+binary=$(cd "$target_dir" && pwd)/debug/gitedit
+if [[ ! -x $binary ]]; then
+    printf 'Built gitedit was not found at %s.\n' "$binary" >&2
     exit 1
 fi
-echo ""
 
-# Step 3: Capture after state
-echo "[3/4] Capturing after state..."
-cd "$SCRIPT_DIR"
-bash setup_test.sh "$CASE_NAME" --capture
-if [ $? -ne 0 ]; then
-    echo "Error: Failed to capture after state"
-    exit 1
-fi
-echo ""
+git_environment=$(git rev-parse --local-env-vars)
+while IFS= read -r variable; do
+    unset "$variable"
+done <<< "$git_environment"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME='E2E Author' GIT_AUTHOR_EMAIL=author@example.invalid
+export GIT_COMMITTER_NAME='E2E Committer' GIT_COMMITTER_EMAIL=committer@example.invalid
+export TERM=xterm-256color TZ=UTC
 
-# Step 4: Compare states
-echo "[4/4] Comparing states..."
-bash setup_test.sh "$CASE_NAME" --compare
-if [ $? -ne 0 ]; then
-    echo "Error: Failed to compare states"
-    exit 1
-fi
-echo ""
+source "$script_dir/cases.sh"
 
-echo "=========================================="
-echo "E2E test completed: $CASE_NAME"
-echo "=========================================="
-echo "Check test_results/${CASE_NAME}_*.txt for details"
+temp_dir=${TMPDIR:-/tmp}
+work_dir=$(mktemp -d "${temp_dir%/}/gitedit-e2e.XXXXXXXX")
+finish() {
+    if [[ $1 -eq 0 ]]; then
+        rm -rf -- "$work_dir"
+    else
+        printf 'E2E fixtures and terminal logs are in %s\n' "$work_dir" >&2
+    fi
+}
+trap 'finish "$?"' EXIT
+
+for test_case in single_message batch_message merge_history batch_date cancel_rewrite ref_conflict; do
+    printf 'Running %s\n' "$test_case"
+    (
+        mkdir "$work_dir/$test_case"
+        cd "$work_dir/$test_case"
+        git init -q --initial-branch=main --object-format=sha1 --template= repo
+        cd repo
+        "$test_case"
+        assert_git '' status --porcelain
+        git fsck --no-dangling
+    )
+done
+
+printf 'All E2E tests passed.\n'

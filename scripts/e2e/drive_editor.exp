@@ -1,0 +1,125 @@
+# Drive the real keyboard flows and wait for the visible state at each step.
+set timeout 10
+lassign $argv binary repo log_path scenario
+set arguments [lrange $argv 4 end]
+log_user 0
+log_file -a $log_path
+
+proc send_keys {keys} {
+    global spawn_id
+    send -i $spawn_id -- $keys
+}
+
+proc wait_for {text} {
+    global spawn_id timeout
+    # Ratatui sometimes moves the cursor across spaces instead of printing them.
+    set pattern [regsub -all {[][\\.^$*+?(){}|]} $text {\\&}]
+    set pattern [string map [list { } {(?: |\x1b\[[0-?]*[ -/]*[@-~])+}] $pattern]
+    expect {
+        -i $spawn_id
+        -re $pattern { return $expect_out(buffer) }
+        timeout { error "Timed out waiting for '$text'" }
+        eof { error "Editor exited while waiting for '$text'" }
+    }
+}
+
+proc select_commits {screen targets} {
+    # The full initial frame lists every fixture commit. Read its order because
+    # independent branches can appear in any valid topological order.
+    set rows {}
+    foreach {match oid} [regexp -all -inline {\(([0-9a-f]{8})\)} $screen] {
+        lappend rows $oid
+    }
+    set cursor [expr {[llength $rows] - 1}]
+    foreach target $targets {
+        set row [lsearch -exact $rows [string range $target 0 7]]
+        if {$row == -1} {
+            error "Commit $target was missing from the initial list ($rows)"
+        }
+        if {$row < $cursor} {
+            send_keys [string repeat "\033\[A" [expr {$cursor - $row}]]
+        } else {
+            send_keys [string repeat "\033\[B" [expr {$row - $cursor}]]
+        }
+        send_keys " "
+        set cursor $row
+    }
+}
+
+proc choose_mode {moves form_label} {
+    send_keys "\r"
+    wait_for "Select Edit Mode"
+    send_keys "[string repeat "\033\[B" $moves]\r"
+    wait_for $form_label
+}
+
+proc wait_for_exit {} {
+    global spawn_id timeout
+    expect {
+        -i $spawn_id
+        eof {}
+        timeout { error "Timed out waiting for the editor to exit" }
+    }
+    set status [wait -i $spawn_id]
+    if {[llength $status] != 4 || [lrange $status 2 3] ne {0 0}} {
+        error "Editor did not exit successfully (wait returned $status)"
+    }
+}
+
+if {[catch {
+    spawn -noecho sh -c {stty rows 36 cols 140 && exec "$@"} gitedit-pty $binary $repo
+    match_max -i $spawn_id 65536
+    set screen [wait_for "View Mode | Ctrl+h to show keys"]
+
+    switch -- $scenario {
+        single_message - cancel_rewrite - ref_conflict {
+            set target [lindex $arguments 0]
+            select_commits $screen [list $target]
+            choose_mode 0 "Editing Commit:"
+            send_keys " edited\r"
+            wait_for "Apply changes to commit [string range $target 0 7]?"
+
+            switch -- $scenario {
+                single_message { send_keys "\r" }
+                cancel_rewrite {
+                    send_keys "\033"
+                    wait_for "Editing Commit:"
+                    send_keys "\003"
+                }
+                ref_conflict {
+                    set old_feature [lindex $arguments 1]
+                    exec git -C $repo update-ref refs/heads/feature $target $old_feature 2>@ stderr
+                    send_keys "\r"
+                    wait_for "Failed to apply changes:"
+                    send_keys "\003"
+                    wait_for "Editing Commit:"
+                    send_keys "\003"
+                }
+            }
+        }
+        batch_message {
+            select_commits $screen $arguments
+            choose_mode 0 "Replaced By"
+            send_keys "[string repeat "\033\[B" 3]fix:\033\[Bchore:\r"
+            wait_for "Apply changes to 2 commit(s)?"
+            send_keys "\r"
+        }
+        batch_date {
+            send_keys "\001"
+            choose_mode 1 "Adjust Date/Time for Selected Commits"
+            send_keys "\033\[C\033\[A\r"
+            wait_for "Apply date adjustment to 2 commit(s)?"
+            send_keys "\r"
+        }
+        default { error "Unknown scenario '$scenario'" }
+    }
+
+    wait_for "Commits"
+    send_keys "\003"
+    wait_for_exit
+} message]} {
+    puts stderr "$scenario: $message"
+    catch {close}
+    catch {wait -nowait}
+    exit 1
+}
