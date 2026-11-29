@@ -1,10 +1,10 @@
 [package]
-name = "git_commit_editor"
+name = "gitedit"
 version = "0.1.0"
 edition = "2024"
 authors = ["kweonminsung"]
 description = "Lightweight TUI Git commit editor"
-repository = "https://github.com/kweonminsung/git_commit_editor"
+repository = "https://github.com/kweonminsung/gitedit"
 license = "MIT"
 keywords = ["git", "tui", "git2-rs"]
 

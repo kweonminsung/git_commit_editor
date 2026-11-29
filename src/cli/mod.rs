@@ -6,7 +6,7 @@ use git2::Repository;
 use crate::{error::Error, git};
 
 #[derive(Parser)]
-#[command(name = "git commit editor", version, about)]
+#[command(version, about)]
 struct Args {
     /// Path to the Git repository
     path: Option<String>,

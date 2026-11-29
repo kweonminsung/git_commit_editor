@@ -30,7 +30,7 @@ export LIBZ_SYS_STATIC=1
 features=git2/vendored-libgit2
 cargo build --locked --release --target "$target" --features "$features" --bin gitedit
 cargo metadata --locked --format-version 1 --filter-platform "$target" --features "$features" > "$work/metadata.json"
-version=$(python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "git_commit_editor"))' < "$work/metadata.json")
+version=$(python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "gitedit"))' < "$work/metadata.json")
 target_dir=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])' < "$work/metadata.json")
 binary="$target_dir/$target/release/gitedit"
 name="gitedit-v$version-$target"

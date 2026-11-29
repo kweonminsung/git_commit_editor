@@ -1,4 +1,4 @@
-# Git Commit Editor
+# gitedit
 
 `gitedit` is a terminal app for editing commit messages and dates in local Git
 history.
@@ -6,7 +6,7 @@ history.
 ## Download
 
 When a package is available for your platform, download it from
-[GitHub Releases](https://github.com/kweonminsung/git_commit_editor/releases).
+[GitHub Releases](https://github.com/kweonminsung/gitedit/releases).
 Extract the archive and run `gitedit` from the extracted directory. Saving
 changes requires Git on your `PATH`.
 
