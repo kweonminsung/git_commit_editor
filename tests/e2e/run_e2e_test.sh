@@ -5,7 +5,7 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$script_dir/../.."
 
 if [[ $# -ne 0 ]]; then
-    printf 'Usage: bash scripts/e2e/run_e2e_test.sh\n' >&2
+    printf 'Usage: bash tests/e2e/run_e2e_test.sh\n' >&2
     exit 2
 fi
 
@@ -41,18 +41,21 @@ finish() {
     if [[ $1 -eq 0 ]]; then
         rm -rf -- "$work_dir"
     else
-        printf 'E2E fixtures and terminal logs are in %s\n' "$work_dir" >&2
+        printf 'E2E fixtures and logs are in %s\n' "$work_dir" >&2
     fi
 }
 trap 'finish "$?"' EXIT
 
-for test_case in single_message batch_message merge_history batch_date cancel_rewrite ref_conflict; do
+for test_case in \
+    startup_errors empty_repository single_message single_date batch_message regex_retry \
+    merge_history batch_date cancel_rewrite ref_conflict shallow_history
+do
     printf 'Running %s\n' "$test_case"
     (
         mkdir "$work_dir/$test_case"
         cd "$work_dir/$test_case"
-        git init -q --initial-branch=main --object-format=sha1 --template= repo
-        cd repo
+        git init -q --initial-branch=main --object-format=sha1 --template= 'test repository'
+        cd 'test repository'
         "$test_case"
         assert_git '' status --porcelain
         git fsck --no-dangling

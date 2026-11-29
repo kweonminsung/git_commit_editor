@@ -20,9 +20,9 @@ gitedit <file-path>
 Run on macOS or Linux with Rust, Git, Bash, and Expect installed.
 
 ```bash
-bash scripts/e2e/run_e2e_test.sh
+bash tests/e2e/run_e2e_test.sh
 ```
 
 The suite builds `gitedit`, drives its keyboard flows in a pseudo-terminal,
 and checks the resulting Git history in temporary repositories. When a test
-fails, the runner prints the path to its fixtures and terminal logs.
+fails, the runner prints the path to its fixtures and logs.

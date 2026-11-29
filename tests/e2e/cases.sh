@@ -22,10 +22,38 @@ assert_git() {
     assert_equal "$expected" "$actual" "git $*"
 }
 
+git_object_ids() {
+    git cat-file --batch-all-objects --batch-check='%(objectname)' | LC_ALL=C sort
+}
+
 run_editor() {
     local scenario=$1
     shift
     expect "$script_dir/drive_editor.exp" "$binary" "$PWD" ../terminal.log "$scenario" "$@"
+}
+
+assert_startup_error() {
+    local path=$1 expected=$2 log_path=$3 status=0 output
+    "$binary" "$path" </dev/null >"$log_path" 2>&1 || status=$?
+    assert_equal 1 "$status" "Exit code for gitedit $path"
+    output=$(cat "$log_path")
+    if [[ $output != *"$expected"* || $output == *$'\033'* ]]; then
+        printf 'Expected "%s" without terminal control sequences in %s.\n' "$expected" "$log_path" >&2
+        return 1
+    fi
+}
+
+startup_errors() {
+    mkdir '../plain directory'
+    assert_startup_error '../missing directory' 'The specified path does not exist:' ../missing-path.log
+    assert_startup_error '../plain directory' 'Failed to open Git repository at' ../not-a-repository.log
+    assert_startup_error "$PWD" 'Failed to initialize terminal:' ../not-a-terminal.log
+}
+
+empty_repository() {
+    run_editor empty_repository
+    assert_git refs/heads/main symbolic-ref HEAD
+    assert_git '' for-each-ref
 }
 
 single_message() {
@@ -43,6 +71,19 @@ single_message() {
     assert_git 'tip commit' show -s --format=%B main
     assert_git "$root_identities" show -s --format='%an|%ae|%aI|%cn|%ce|%cI' 'main^'
     assert_git "$root_tree" rev-parse 'main^^{tree}'
+    assert_git "$tip_tree" rev-parse 'main^{tree}'
+}
+
+single_date() {
+    local tip_oid tip_tree
+    commit tip.txt 'keep this message' '2025-01-31T15:55:00+09:00' '2025-01-31T01:02:05-05:00'
+    tip_oid=$(git rev-parse HEAD)
+    tip_tree=$(git rev-parse 'HEAD^{tree}')
+
+    run_editor single_date "$tip_oid"
+
+    assert_git '2025-01-30T15:02:09+09:00|2025-01-30T01:02:09-05:00|keep this message' \
+        show -s --format='%aI|%cI|%B' main
     assert_git "$tip_tree" rev-parse 'main^{tree}'
 }
 
@@ -67,6 +108,18 @@ batch_message() {
     assert_git "$independent_oid" rev-parse independent
     assert_git "$root_oid" rev-parse 'main^'
     assert_git "$root_oid" rev-parse 'feature^'
+}
+
+regex_retry() {
+    local tip_oid
+    commit root.txt 'fix: first' '2025-01-01T00:00:00+00:00'
+    commit tip.txt 'fix: second' '2025-01-02T00:00:00+00:00'
+    tip_oid=$(git rev-parse HEAD)
+
+    run_editor regex_retry "$tip_oid"
+
+    assert_git 'chore: first' show -s --format=%B 'main^'
+    assert_git 'chore: second' show -s --format=%B main
 }
 
 merge_history() {
@@ -109,13 +162,13 @@ cancel_rewrite() {
     commit tip.txt 'cancel this edit' '2025-01-01T00:00:00+00:00'
     tip_oid=$(git rev-parse HEAD)
     refs=$(git for-each-ref --format='%(refname) %(objectname)')
-    objects=$(git cat-file --batch-all-objects --batch-check='%(objectname)' | LC_ALL=C sort)
+    objects=$(git_object_ids)
 
     run_editor cancel_rewrite "$tip_oid"
 
     assert_git "$refs" for-each-ref --format='%(refname) %(objectname)'
     assert_git refs/heads/main symbolic-ref HEAD
-    actual_objects=$(git cat-file --batch-all-objects --batch-check='%(objectname)' | LC_ALL=C sort)
+    actual_objects=$(git_object_ids)
     assert_equal "$objects" "$actual_objects" 'Git objects after cancellation'
 }
 
@@ -135,4 +188,31 @@ ref_conflict() {
     assert_git "$main_oid" rev-parse main
     assert_git "$root_oid" rev-parse feature
     assert_git refs/heads/main symbolic-ref HEAD
+}
+
+shallow_history() {
+    local boundary_oid tip_oid refs objects actual_objects
+    commit root.txt 'outside shallow history' '2025-01-01T00:00:00+00:00'
+    commit boundary.txt 'shallow boundary' '2025-01-02T00:00:00+00:00'
+    boundary_oid=$(git rev-parse HEAD)
+    commit tip.txt 'shallow tip' '2025-01-03T00:00:00+00:00'
+    git clone -q --depth=2 --no-local "$PWD" '../shallow repository'
+    cd '../shallow repository'
+    assert_git true rev-parse --is-shallow-repository
+    tip_oid=$(git rev-parse main)
+    refs=$(git for-each-ref --format='%(refname) %(objectname)')
+    objects=$(git_object_ids)
+
+    run_editor shallow_boundary "$boundary_oid"
+
+    assert_git "$refs" for-each-ref --format='%(refname) %(objectname)'
+    actual_objects=$(git_object_ids)
+    assert_equal "$objects" "$actual_objects" 'Git objects after rejecting an edit to the shallow boundary'
+
+    run_editor single_message "$tip_oid"
+
+    assert_git 'shallow tip edited' show -s --format=%B main
+    assert_git "$boundary_oid" rev-parse 'main^'
+    assert_git "$tip_oid" rev-parse origin/main
+    assert_equal "$boundary_oid" "$(cat .git/shallow)" 'Shallow boundary after editing the tip'
 }

@@ -64,14 +64,26 @@ proc wait_for_exit {} {
     if {[llength $status] != 4 || [lrange $status 2 3] ne {0 0}} {
         error "Editor did not exit successfully (wait returned $status)"
     }
+    if {[string first "\033\[?1049l" $expect_out(buffer)] == -1} {
+        error "Editor exited without leaving the alternate screen"
+    }
 }
 
 if {[catch {
-    spawn -noecho sh -c {stty rows 36 cols 140 && exec "$@"} gitedit-pty $binary $repo
+    set command [list $binary]
+    if {$scenario ne "empty_repository"} {
+        lappend command $repo
+    }
+    spawn -noecho sh -c {stty rows 36 cols 140 && exec "$@"} gitedit-pty {*}$command
     match_max -i $spawn_id 65536
     set screen [wait_for "View Mode | Ctrl+h to show keys"]
 
     switch -- $scenario {
+        empty_repository {
+            send_keys "\r"
+            wait_for "Please select at least one commit to edit."
+            send_keys "\033"
+        }
         single_message - cancel_rewrite - ref_conflict {
             set target [lindex $arguments 0]
             select_commits $screen [list $target]
@@ -97,10 +109,35 @@ if {[catch {
                 }
             }
         }
+        single_date {
+            set target [lindex $arguments 0]
+            select_commits $screen [list $target]
+            choose_mode 0 "Editing Commit:"
+            send_keys "\033\[B\1770\033\[B\1779\r"
+            wait_for "Apply changes to commit [string range $target 0 7]?"
+            send_keys "\r"
+        }
         batch_message {
             select_commits $screen $arguments
             choose_mode 0 "Replaced By"
             send_keys "[string repeat "\033\[B" 3]fix:\033\[Bchore:\r"
+            wait_for "Apply changes to 2 commit(s)?"
+            send_keys "\r"
+        }
+        regex_retry {
+            send_keys "\001"
+            choose_mode 0 "Replaced By"
+            send_keys " [string repeat "\033\[B" 3]\[\033\[Bchore: \$1\r"
+            wait_for "Invalid search pattern:"
+            set tip [exec git -C $repo rev-parse HEAD 2>@ stderr]
+            if {$tip ne [lindex $arguments 0]} {
+                error "Invalid regex changed the branch tip to $tip"
+            }
+            send_keys "\003"
+            wait_for "Replaced By"
+            send_keys "\033\[A\177"
+            send_keys {^fix: (.+)$}
+            send_keys "\r"
             wait_for "Apply changes to 2 commit(s)?"
             send_keys "\r"
         }
@@ -110,6 +147,15 @@ if {[catch {
             send_keys "\033\[C\033\[A\r"
             wait_for "Apply date adjustment to 2 commit(s)?"
             send_keys "\r"
+        }
+        shallow_boundary {
+            select_commits $screen $arguments
+            choose_mode 0 "Editing Commit:"
+            send_keys " edited\r"
+            wait_for "Cannot rewrite shallow boundary commit"
+            send_keys "\003"
+            wait_for "Editing Commit:"
+            send_keys "\003"
         }
         default { error "Unknown scenario '$scenario'" }
     }
