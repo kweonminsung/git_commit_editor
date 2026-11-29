@@ -1,19 +1,18 @@
+use std::process;
+
+use futures::executor;
+
 mod cli;
 mod error;
 mod git;
 mod ui;
 
-#[tokio::main]
-async fn main() {
-    if let Err(e) = async {
-        cli::execute().await?;
-        ui::initialize().await?;
-
-        Ok::<(), error::Error>(())
-    }
-    .await
-    {
-        eprintln!("Error: {}", e);
-        std::process::exit(1);
+fn main() {
+    if let Err(error) = cli::execute().and_then(|repository| {
+        executor::block_on(ui::run(&repository))
+            .map_err(|source| error::Error::UiRun(Box::new(source)))
+    }) {
+        eprintln!("Error: {error}");
+        process::exit(1);
     }
 }
