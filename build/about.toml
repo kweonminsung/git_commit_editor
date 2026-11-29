@@ -1,0 +1,4 @@
+accepted = ["Apache-2.0", "MIT", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]
+ignore-dev-dependencies = true
+max-depth = 1
+workarounds = ["chrono"]

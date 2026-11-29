@@ -30,3 +30,5 @@ The E2E runner drives `gitedit` in a pseudo-terminal against fresh Git
 repositories. If a test fails, it prints where to find the fixtures and logs.
 The [CI workflow](../.github/workflows/ci.yml) runs the same checks on Linux
 and macOS.
+
+See the [release packaging guide](RELEASE.md) for distributable archives.

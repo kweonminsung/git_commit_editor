@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
+use ratatui::text::Span;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 pub(super) fn display(text: &str) -> Cow<'_, str> {
     if !text.chars().any(char::is_control) {
@@ -19,15 +19,15 @@ pub(super) fn display(text: &str) -> Cow<'_, str> {
 }
 
 pub(super) fn width(text: &str) -> usize {
-    text.width()
+    Span::raw(text).width()
 }
 
-pub(super) fn window(text: &str, start: usize, width: usize) -> String {
-    let end = start + width;
+pub(super) fn window(text: &str, start: usize, columns: usize) -> String {
+    let end = start + columns;
     let mut column = 0;
     let mut visible = String::new();
     for grapheme in text.graphemes(true) {
-        let next = column + grapheme.width();
+        let next = column + width(grapheme);
         if next > end {
             break;
         }

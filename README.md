@@ -7,7 +7,8 @@ history.
 
 When a package is available for your platform, download it from
 [GitHub Releases](https://github.com/kweonminsung/git_commit_editor/releases).
-Saving changes requires Git on your `PATH`.
+Extract the archive and run `gitedit` from the extracted directory. Saving
+changes requires Git on your `PATH`.
 
 ```bash
 ./gitedit /path/to/repository

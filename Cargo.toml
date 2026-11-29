@@ -22,4 +22,3 @@ ratatui = { version = "0.29.0", features = ["unstable-rendered-line-info"] }
 regex = "1.11.1"
 thiserror = "2.0.21"
 unicode-segmentation = "1.12.0"
-unicode-width = "0.2.0"
