@@ -143,8 +143,8 @@ fn rewrites_parents_before_children_with_equal_or_reversed_timestamps() {
 
         let new_child = read_tip_commit(repository, "HEAD");
         let new_parent = new_child.parent(0).unwrap();
-        assert_eq!(new_parent.message(), Some("updated parent\n"));
-        assert_eq!(new_child.message(), Some("child\n"));
+        assert_eq!(new_parent.message().unwrap(), "updated parent\n");
+        assert_eq!(new_child.message().unwrap(), "child\n");
         assert_eq!(
             new_child.tree_id(),
             repository.find_commit(child).unwrap().tree_id()
@@ -189,7 +189,7 @@ fn preserves_merge_parents_and_unrelated_signed_tip() {
         new_merge.tree_id(),
         repository.find_commit(merge).unwrap().tree_id()
     );
-    assert_eq!(new_left.message(), Some("edited left\n"));
+    assert_eq!(new_left.message().unwrap(), "edited left\n");
     assert!(new_merge.header_field_bytes("gpgsig").is_err());
     assert_eq!(
         read_tip_commit(repository, "refs/heads/unrelated").id(),
