@@ -1,6 +1,10 @@
+use std::borrow::Cow;
+
+use chrono::{DateTime, Months, TimeDelta, Timelike, Utc};
 use crossterm::event::{EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use futures::{FutureExt, StreamExt};
+use futures::StreamExt;
 use ratatui::DefaultTerminal;
+use regex::{NoExpand, Regex, RegexBuilder};
 
 use super::{CommitItem, Mode, components};
 use crate::{
@@ -16,9 +20,6 @@ use crate::{
 pub struct App {
     /// Is the application running?
     pub running: bool,
-    /// Event stream.
-    pub event_stream: EventStream,
-
     /// Current mode.
     pub mode: Mode,
     /// Currently focused area(for Edit modes).
@@ -63,8 +64,8 @@ pub struct App {
     /// Alert message.
     pub alert_popup_message: String,
 
-    /// Show confirm popup.
-    pub show_confirm_popup: bool,
+    /// Rewrite prepared from the edits shown in the confirmation popup.
+    pub pending_rewrite: Option<git::RewritePlan>,
     /// Confirm popup message.
     pub confirm_popup_message: String,
 
@@ -73,6 +74,8 @@ pub struct App {
 
     /// Currently focused area in EditSingleCommit mode.
     pub focused_edit_single_commit_area: FocusedEditSingleCommitArea,
+    /// Commit selected when the single-commit editor opened.
+    pub single_commit_target: Option<git::CommitDetail>,
     /// Single commit message input.
     pub single_commit_message_input: String,
     /// Cursor position in single commit message input.
@@ -118,10 +121,10 @@ impl App {
     async fn load_commits(&mut self) -> Result<(), Error> {
         self.commit_items = git::get_commits()
             .await?
-            .iter()
-            .map(|c| CommitItem {
+            .into_iter()
+            .map(|commit| CommitItem {
                 selected: false,
-                commit: c.clone(),
+                commit,
             })
             .collect();
 
@@ -135,29 +138,23 @@ impl App {
         self.running = true;
 
         self.load_commits().await?;
+        let mut events = EventStream::new();
 
         while self.running {
             terminal
                 .draw(|frame| components::draw(&mut self, frame))
                 .map_err(|e| Error::UIDrawError(format!("Failed to draw UI: {}", e)))?;
-            self.handle_crossterm_events().await?;
+            self.handle_crossterm_events(&mut events).await;
         }
         Ok(())
     }
 
-    async fn handle_crossterm_events(&mut self) -> Result<(), Error> {
-        let event = self.event_stream.next().fuse().await;
-        if let Some(Ok(evt)) = event {
-            match evt {
-                crossterm::event::Event::Key(key) if key.kind == KeyEventKind::Press => {
-                    self.on_key_event(key).await;
-                }
-                crossterm::event::Event::Mouse(_) => {}
-                crossterm::event::Event::Resize(_, _) => {}
-                _ => {}
-            }
+    async fn handle_crossterm_events(&mut self, events: &mut EventStream) {
+        if let Some(Ok(crossterm::event::Event::Key(key))) = events.next().await
+            && key.kind == KeyEventKind::Press
+        {
+            self.on_key_event(key).await;
         }
-        Ok(())
     }
 
     async fn on_key_event(&mut self, key: KeyEvent) {
@@ -171,43 +168,15 @@ impl App {
             return;
         }
 
-        if self.show_confirm_popup {
+        if self.pending_rewrite.is_some() {
             match (key.modifiers, key.code) {
                 OK_KEY_CODES!() => {
-                    self.clear_confirm_popup();
-
-                    match self.mode {
-                        Mode::EditSingleCommit => {
-                            if let Err(e) = self.apply_single_commit_changes().await {
-                                self.set_alert_popup(format!("Failed to apply changes: {}", e));
-                            } else {
-                                self.mode = Mode::ViewCommits;
-                                self.focused_area = FocusedArea::ControlArea;
-                            }
-                        }
-                        Mode::EditMultipleMessage => {
-                            if let Err(e) = self.apply_multiple_message_changes().await {
-                                self.set_alert_popup(format!("Failed to apply changes: {}", e));
-                            } else {
-                                self.mode = Mode::ViewCommits;
-                                self.focused_area = FocusedArea::ControlArea;
-                                self.focused_edit_message_area = FocusedEditMessageArea::default();
-                            }
-                        }
-                        Mode::EditMultipleDate => {
-                            if let Err(e) = self.apply_multiple_date_changes().await {
-                                self.set_alert_popup(format!("Failed to apply changes: {}", e));
-                            } else {
-                                self.mode = Mode::ViewCommits;
-                                self.focused_area = FocusedArea::ControlArea;
-                                self.focused_edit_date_area = FocusedEditDateArea::default();
-                            }
-                        }
-                        _ => {}
+                    if let Some(plan) = self.pending_rewrite.take() {
+                        self.apply_rewrite(plan).await;
                     }
                 }
                 CANCEL_KEY_CODES!() => {
-                    self.clear_confirm_popup();
+                    self.pending_rewrite = None;
                 }
                 _ => {}
             }
@@ -243,9 +212,17 @@ impl App {
                 OK_KEY_CODES!() => {
                     match self.edit_mode_select_popup_cursor {
                         0 => {
+                            let Some(commit) = self
+                                .commit_items
+                                .iter()
+                                .find(|item| item.selected)
+                                .map(|item| &item.commit)
+                            else {
+                                self.clear_edit_mode_select_popup();
+                                return;
+                            };
+                            self.single_commit_target = Some(commit.clone());
                             self.mode = Mode::EditSingleCommit;
-                            // Initialize single commit edit fields with current commit data
-                            let commit = &self.commit_items[self.graph_area_vertical_scroll].commit;
                             self.single_commit_message_input = commit.message.clone();
                             self.single_commit_message_cursor =
                                 self.single_commit_message_input.chars().count();
@@ -292,9 +269,7 @@ impl App {
                 if self.mode == Mode::ViewCommits {
                     self.quit();
                 } else {
-                    self.mode = Mode::ViewCommits;
-                    self.focused_area = FocusedArea::ControlArea;
-                    self.focused_edit_message_area = FocusedEditMessageArea::default();
+                    self.return_to_commit_list();
                 }
             }
             SELECT_ALL_KEY_CODES!() => {
@@ -475,14 +450,10 @@ impl App {
                 {
                     match self.focused_edit_message_area {
                         FocusedEditMessageArea::BeforeInput => {
-                            if self.before_input_cursor > 0 {
-                                self.before_input_cursor -= 1;
-                            }
+                            self.before_input_cursor = self.before_input_cursor.saturating_sub(1);
                         }
                         FocusedEditMessageArea::AfterInput => {
-                            if self.after_input_cursor > 0 {
-                                self.after_input_cursor -= 1;
-                            }
+                            self.after_input_cursor = self.after_input_cursor.saturating_sub(1);
                         }
                         _ => {}
                     }
@@ -631,7 +602,11 @@ impl App {
                     }
                 }
             }
-            (_, KeyCode::Char(' ')) => {
+            (_, KeyCode::Char(' '))
+                if self.mode != Mode::EditSingleCommit
+                    || self.focused_edit_single_commit_area
+                        != FocusedEditSingleCommitArea::MessageInput =>
+            {
                 if self.mode == Mode::EditMultipleMessage
                     && self.focused_area == FocusedArea::ControlArea
                 {
@@ -663,10 +638,10 @@ impl App {
                             self.after_input_cursor += 1;
                         }
                     }
-                } else if self.mode == Mode::ViewCommits {
-                    if let Some(item) = self.commit_items.get_mut(self.graph_area_vertical_scroll) {
-                        item.selected = !item.selected;
-                    }
+                } else if self.mode == Mode::ViewCommits
+                    && let Some(item) = self.commit_items.get_mut(self.graph_area_vertical_scroll)
+                {
+                    item.selected = !item.selected;
                 }
             }
             (_, KeyCode::Char(c)) => {
@@ -759,25 +734,21 @@ impl App {
                     && self.focused_area == FocusedArea::ControlArea
                 {
                     match self.focused_edit_message_area {
-                        FocusedEditMessageArea::BeforeInput => {
-                            if self.before_input_cursor > 0 {
-                                self.before_input_cursor -= 1;
-                                let byte_idx = Self::char_to_byte_index(
-                                    &self.commit_msg_before_input,
-                                    self.before_input_cursor,
-                                );
-                                self.commit_msg_before_input.remove(byte_idx);
-                            }
+                        FocusedEditMessageArea::BeforeInput if self.before_input_cursor > 0 => {
+                            self.before_input_cursor -= 1;
+                            let byte_idx = Self::char_to_byte_index(
+                                &self.commit_msg_before_input,
+                                self.before_input_cursor,
+                            );
+                            self.commit_msg_before_input.remove(byte_idx);
                         }
-                        FocusedEditMessageArea::AfterInput => {
-                            if self.after_input_cursor > 0 {
-                                self.after_input_cursor -= 1;
-                                let byte_idx = Self::char_to_byte_index(
-                                    &self.commit_msg_after_input,
-                                    self.after_input_cursor,
-                                );
-                                self.commit_msg_after_input.remove(byte_idx);
-                            }
+                        FocusedEditMessageArea::AfterInput if self.after_input_cursor > 0 => {
+                            self.after_input_cursor -= 1;
+                            let byte_idx = Self::char_to_byte_index(
+                                &self.commit_msg_after_input,
+                                self.after_input_cursor,
+                            );
+                            self.commit_msg_after_input.remove(byte_idx);
                         }
                         _ => {}
                     }
@@ -846,44 +817,14 @@ impl App {
                 }
             }
             (_, KeyCode::Enter) => {
-                match self.mode {
-                    Mode::ViewCommits => {
-                        if self.count_selected_commits() == 0 {
-                            self.set_alert_popup(
-                                "Please select at least one commit to edit.".to_string(),
-                            );
-                            return;
-                        }
+                if self.mode == Mode::ViewCommits {
+                    if self.count_selected_commits() == 0 {
+                        self.set_alert_popup("Please select at least one commit to edit.".into());
+                    } else {
                         self.set_edit_mode_select_popup();
                     }
-                    Mode::EditSingleCommit => {
-                        // Show confirm popup
-                        self.set_confirm_popup("Apply changes to the selected commit?".to_string());
-                    }
-                    Mode::EditMultipleMessage => {
-                        // Show confirm popup
-                        let change_count = self.count_commits_with_changes();
-                        if change_count == 0 {
-                            self.set_alert_popup("No changes to apply.".to_string());
-                        } else {
-                            self.set_confirm_popup(format!(
-                                "Apply changes to {} commit(s)?",
-                                change_count
-                            ));
-                        }
-                    }
-                    Mode::EditMultipleDate => {
-                        // Show confirm popup
-                        let selected_count = self.count_selected_commits();
-                        if selected_count == 0 {
-                            self.set_alert_popup("No commits selected.".to_string());
-                        } else {
-                            self.set_confirm_popup(format!(
-                                "Apply date adjustment to {} commit(s)?",
-                                selected_count
-                            ));
-                        }
-                    }
+                } else if let Err(error) = self.prepare_confirmation().await {
+                    self.set_alert_popup(error.to_string());
                 }
             }
             _ => {}
@@ -897,105 +838,57 @@ impl App {
             .count()
     }
 
-    pub fn apply_message_filter(&self, message: &str) -> String {
+    pub fn message_regex(&self) -> Result<Option<Regex>, Error> {
         if self.commit_msg_before_input.is_empty() {
-            return message.to_string();
+            return Ok(None);
         }
 
-        if self.use_regex_filter {
-            // Use regex
-            match regex::Regex::new(&self.commit_msg_before_input) {
-                Ok(re) => {
-                    if self.case_sensitive_filter {
-                        if self.search_all_matches {
-                            re.replace_all(message, self.commit_msg_after_input.as_str())
-                                .to_string()
-                        } else {
-                            re.replace(message, self.commit_msg_after_input.as_str())
-                                .to_string()
-                        }
-                    } else {
-                        // Case insensitive regex
-                        match regex::RegexBuilder::new(&self.commit_msg_before_input)
-                            .case_insensitive(true)
-                            .build()
-                        {
-                            Ok(re_ci) => {
-                                if self.search_all_matches {
-                                    re_ci
-                                        .replace_all(message, self.commit_msg_after_input.as_str())
-                                        .to_string()
-                                } else {
-                                    re_ci
-                                        .replace(message, self.commit_msg_after_input.as_str())
-                                        .to_string()
-                                }
-                            }
-                            Err(_) => message.to_string(),
-                        }
-                    }
-                }
-                Err(_) => message.to_string(),
-            }
+        let pattern = if self.use_regex_filter {
+            Cow::Borrowed(self.commit_msg_before_input.as_str())
         } else {
-            // Plain text replacement
-            if self.search_all_matches {
-                // Replace all occurrences
-                if self.case_sensitive_filter {
-                    message.replace(&self.commit_msg_before_input, &self.commit_msg_after_input)
-                } else {
-                    // Case insensitive plain text replacement (all matches)
-                    let lower_message = message.to_lowercase();
-                    let lower_pattern = self.commit_msg_before_input.to_lowercase();
+            Cow::Owned(regex::escape(&self.commit_msg_before_input))
+        };
+        RegexBuilder::new(&pattern)
+            .case_insensitive(!self.case_sensitive_filter)
+            .build()
+            .map(Some)
+            .map_err(|error| Error::GitError(format!("Invalid search pattern: {error}")))
+    }
 
-                    if lower_message.contains(&lower_pattern) {
-                        let mut result = String::new();
-                        let mut last_end = 0;
-                        let mut search_from = 0;
+    pub fn apply_message_filter<'a>(&self, regex: &Regex, message: &'a str) -> Cow<'a, str> {
+        let limit = usize::from(!self.search_all_matches);
+        if self.use_regex_filter {
+            regex.replacen(message, limit, self.commit_msg_after_input.as_str())
+        } else {
+            regex.replacen(message, limit, NoExpand(&self.commit_msg_after_input))
+        }
+    }
 
-                        while let Some(match_pos) =
-                            message[search_from..].to_lowercase().find(&lower_pattern)
-                        {
-                            let actual_pos = search_from + match_pos;
-                            result.push_str(&message[last_end..actual_pos]);
-                            result.push_str(&self.commit_msg_after_input);
-                            last_end = actual_pos + self.commit_msg_before_input.len();
-                            search_from = last_end;
-                        }
-                        result.push_str(&message[last_end..]);
-                        result
-                    } else {
-                        message.to_string()
-                    }
-                }
+    pub fn adjust_commit_dates(
+        &self,
+        commit: &git::CommitDetail,
+    ) -> Result<git::CommitDates, Error> {
+        let months =
+            i64::from(self.date_adjustment_year) * 12 + i64::from(self.date_adjustment_month);
+        let seconds = i64::from(self.date_adjustment_day) * 86_400
+            + i64::from(self.date_adjustment_hour) * 3_600
+            + i64::from(self.date_adjustment_minute) * 60
+            + i64::from(self.date_adjustment_second);
+        let adjust = |date: DateTime<Utc>| {
+            let count = u32::try_from(months.unsigned_abs()).ok()?;
+            let date = if months < 0 {
+                date.checked_sub_months(Months::new(count))?
             } else {
-                // Replace only first occurrence
-                if self.case_sensitive_filter {
-                    if let Some(pos) = message.find(&self.commit_msg_before_input) {
-                        let mut result = String::new();
-                        result.push_str(&message[..pos]);
-                        result.push_str(&self.commit_msg_after_input);
-                        result.push_str(&message[pos + self.commit_msg_before_input.len()..]);
-                        result
-                    } else {
-                        message.to_string()
-                    }
-                } else {
-                    // Case insensitive plain text replacement (first match only)
-                    let lower_message = message.to_lowercase();
-                    let lower_pattern = self.commit_msg_before_input.to_lowercase();
+                date.checked_add_months(Months::new(count))?
+            };
+            date.checked_add_signed(TimeDelta::seconds(seconds))
+        };
 
-                    if let Some(match_pos) = lower_message.find(&lower_pattern) {
-                        let mut result = String::new();
-                        result.push_str(&message[..match_pos]);
-                        result.push_str(&self.commit_msg_after_input);
-                        result.push_str(&message[match_pos + self.commit_msg_before_input.len()..]);
-                        result
-                    } else {
-                        message.to_string()
-                    }
-                }
-            }
+        let author = DateTime::from_timestamp(commit.author_timestamp, 0).and_then(adjust);
+        let committer = adjust(commit.date);
+        match (author, committer) {
+            (Some(author), Some(committer)) => Ok(git::CommitDates { author, committer }),
+            _ => Err(Error::GitError("Date adjustment is out of range.".into())),
         }
     }
 
@@ -1023,16 +916,6 @@ impl App {
         self.alert_popup_message.clear();
     }
 
-    fn set_confirm_popup(&mut self, message: String) {
-        self.confirm_popup_message = message;
-        self.show_confirm_popup = true;
-    }
-
-    fn clear_confirm_popup(&mut self) {
-        self.show_confirm_popup = false;
-        self.confirm_popup_message.clear();
-    }
-
     fn set_help_popup(&mut self) {
         self.show_help_popup = true;
     }
@@ -1045,127 +928,227 @@ impl App {
         self.running = false;
     }
 
-    fn count_commits_with_changes(&self) -> usize {
-        self.commit_items
-            .iter()
-            .filter(|item| {
-                item.selected
-                    && self.apply_message_filter(&item.commit.message) != item.commit.message
-            })
-            .count()
+    fn return_to_commit_list(&mut self) {
+        self.mode = Mode::ViewCommits;
+        self.focused_area = FocusedArea::ControlArea;
+        self.focused_edit_message_area = FocusedEditMessageArea::default();
+        self.focused_edit_date_area = FocusedEditDateArea::default();
+        self.single_commit_target = None;
     }
 
-    /// Apply changes to a single selected commit
-    async fn apply_single_commit_changes(&mut self) -> Result<(), Error> {
-        // Parse date and time
-        let date_str = format!(
+    async fn prepare_confirmation(&mut self) -> Result<(), Error> {
+        let edits = match self.mode {
+            Mode::EditSingleCommit => self.single_commit_edit()?.into_iter().collect(),
+            Mode::EditMultipleMessage => self.message_edits()?,
+            Mode::EditMultipleDate => self.date_edits()?,
+            Mode::ViewCommits => return Ok(()),
+        };
+        if edits.is_empty() {
+            self.set_alert_popup("No changes to apply.".into());
+            return Ok(());
+        }
+
+        let message = match self.mode {
+            Mode::EditSingleCommit => {
+                let id = edits[0].id.to_string();
+                format!("Apply changes to commit {}?", &id[..8])
+            }
+            Mode::EditMultipleDate => {
+                format!("Apply date adjustment to {} commit(s)?", edits.len())
+            }
+            _ => format!("Apply changes to {} commit(s)?", edits.len()),
+        };
+        let plan = git::prepare_rewrite(edits).await?;
+        if plan.is_empty() {
+            self.set_alert_popup("No changes to apply.".into());
+        } else {
+            self.confirm_popup_message = message;
+            self.pending_rewrite = Some(plan);
+        }
+        Ok(())
+    }
+
+    async fn apply_rewrite(&mut self, plan: git::RewritePlan) {
+        if let Err(error) = git::apply_rewrite(plan).await {
+            self.set_alert_popup(format!("Failed to apply changes: {error}"));
+            return;
+        }
+        self.return_to_commit_list();
+        if let Err(error) = self.load_commits().await {
+            self.set_alert_popup(format!("Changes saved. Failed to reload commits: {error}"));
+        }
+    }
+
+    fn single_commit_edit(&self) -> Result<Option<git::CommitEdit>, Error> {
+        let commit = self
+            .single_commit_target
+            .as_ref()
+            .ok_or_else(|| Error::GitError("No commit selected for editing.".into()))?;
+        let input = format!(
             "{} {}",
             self.single_commit_date_input, self.single_commit_time_input
         );
-        let parsed_date = chrono::NaiveDateTime::parse_from_str(&date_str, "%Y-%m-%d %H:%M:%S")
-            .map_err(|e| Error::GitError(format!("Invalid date/time format: {}", e)))?;
-        let date_time =
-            chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(parsed_date, chrono::Utc);
-
-        // Get the currently selected commit
-        let commit = &self.commit_items[self.graph_area_vertical_scroll].commit;
-
-        // Create edit with new message and date
-        let edits = vec![(
-            commit.id.clone(),
-            Some(self.single_commit_message_input.clone()),
-            Some(date_time),
-        )];
-
-        git::edit_commits_batch(edits).await?;
-        self.load_commits().await?;
-
-        Ok(())
+        let date = chrono::NaiveDateTime::parse_from_str(&input, "%Y-%m-%d %H:%M:%S")
+            .map_err(|error| Error::GitError(format!("Invalid date/time: {error}")))?
+            .and_utc();
+        if date.nanosecond() >= 1_000_000_000 {
+            return Err(Error::GitError(
+                "Git timestamps cannot store leap seconds.".into(),
+            ));
+        }
+        let dates = (date != commit.date).then_some(git::CommitDates {
+            author: date,
+            committer: date,
+        });
+        let message = (self.single_commit_message_input != commit.message)
+            .then(|| self.single_commit_message_input.clone());
+        Ok(
+            (message.is_some() || dates.is_some()).then_some(git::CommitEdit {
+                id: commit.id,
+                message,
+                dates,
+            }),
+        )
     }
 
-    /// Apply message changes to all selected commits
-    async fn apply_multiple_message_changes(&mut self) -> Result<(), Error> {
-        // Collect all edits to apply in batch
-        let mut edits = Vec::new();
-
-        for item in &self.commit_items {
-            if item.selected {
-                let new_message = self.apply_message_filter(&item.commit.message);
-                if new_message != item.commit.message {
-                    edits.push((item.commit.id.clone(), Some(new_message), None));
-                }
-            }
-        }
-
-        if !edits.is_empty() {
-            git::edit_commits_batch(edits).await?;
-            self.load_commits().await?;
-        }
-
-        Ok(())
+    fn message_edits(&self) -> Result<Vec<git::CommitEdit>, Error> {
+        let Some(regex) = self.message_regex()? else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .commit_items
+            .iter()
+            .filter(|item| item.selected)
+            .filter_map(|item| {
+                let commit = &item.commit;
+                let message = self.apply_message_filter(&regex, &commit.message);
+                (message != commit.message).then(|| git::CommitEdit {
+                    id: commit.id,
+                    message: Some(message.into_owned()),
+                    dates: None,
+                })
+            })
+            .collect())
     }
 
-    /// Apply date adjustments to all selected commits
-    async fn apply_multiple_date_changes(&mut self) -> Result<(), Error> {
-        use chrono::Datelike;
-
-        // Collect all edits to apply in batch
+    fn date_edits(&self) -> Result<Vec<git::CommitEdit>, Error> {
         let mut edits = Vec::new();
-
-        for item in &self.commit_items {
-            if item.selected {
-                // Apply date adjustments
-                let mut new_date = item.commit.date;
-
-                // Add years
-                if self.date_adjustment_year != 0 {
-                    new_date = new_date
-                        .with_year(new_date.year() + self.date_adjustment_year)
-                        .ok_or_else(|| Error::GitError("Invalid year adjustment".to_string()))?;
-                }
-
-                // Add months
-                if self.date_adjustment_month != 0 {
-                    let total_months = new_date.month() as i32 + self.date_adjustment_month;
-                    let year_offset = (total_months - 1) / 12;
-                    let new_month = ((total_months - 1) % 12 + 1) as u32;
-
-                    new_date = new_date
-                        .with_year(new_date.year() + year_offset)
-                        .ok_or_else(|| Error::GitError("Invalid year adjustment".to_string()))?
-                        .with_month(new_month)
-                        .ok_or_else(|| Error::GitError("Invalid month adjustment".to_string()))?;
-                }
-
-                // Add days
-                if self.date_adjustment_day != 0 {
-                    new_date += chrono::Duration::days(self.date_adjustment_day as i64);
-                }
-
-                // Add hours
-                if self.date_adjustment_hour != 0 {
-                    new_date += chrono::Duration::hours(self.date_adjustment_hour as i64);
-                }
-
-                // Add minutes
-                if self.date_adjustment_minute != 0 {
-                    new_date += chrono::Duration::minutes(self.date_adjustment_minute as i64);
-                }
-
-                // Add seconds
-                if self.date_adjustment_second != 0 {
-                    new_date += chrono::Duration::seconds(self.date_adjustment_second as i64);
-                }
-
-                edits.push((item.commit.id.clone(), None, Some(new_date)));
+        for item in self.commit_items.iter().filter(|item| item.selected) {
+            let dates = self.adjust_commit_dates(&item.commit)?;
+            if dates.committer != item.commit.date
+                || dates.author.timestamp() != item.commit.author_timestamp
+            {
+                edits.push(git::CommitEdit {
+                    id: item.commit.id,
+                    message: None,
+                    dates: Some(dates),
+                });
             }
         }
+        Ok(edits)
+    }
+}
 
-        if !edits.is_empty() {
-            git::edit_commits_batch(edits).await?;
-            self.load_commits().await?;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(input: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(input).unwrap().to_utc()
+    }
+
+    fn commit(id: u8, message: &str, date: DateTime<Utc>) -> git::CommitDetail {
+        git::CommitDetail {
+            id: git2::Oid::from_bytes(&[id; 20]).unwrap(),
+            message: message.into(),
+            date,
+            author_timestamp: date.timestamp(),
         }
+    }
 
-        Ok(())
+    #[tokio::test]
+    async fn single_editor_uses_selected_commit_and_accepts_spaces() {
+        let date = date("2025-01-15T12:00:00Z");
+        let selected = commit(1, "selected", date);
+        let mut app = App {
+            commit_items: vec![
+                CommitItem {
+                    selected: false,
+                    commit: selected.clone(),
+                },
+                CommitItem {
+                    selected: false,
+                    commit: commit(2, "under cursor", date),
+                },
+            ],
+            commit_items_cnt: 2,
+            ..App::default()
+        };
+        for key in [
+            KeyCode::Char(' '),
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::Enter,
+        ] {
+            app.on_key_event(KeyEvent::new(key, KeyModifiers::NONE))
+                .await;
+        }
+        assert_eq!(app.mode, Mode::EditSingleCommit);
+        assert!(app.single_commit_edit().unwrap().is_none());
+
+        for key in [KeyCode::Char(' '), KeyCode::Char('x')] {
+            app.on_key_event(KeyEvent::new(key, KeyModifiers::NONE))
+                .await;
+        }
+        let edit = app.single_commit_edit().unwrap().unwrap();
+        assert_eq!(edit.id, selected.id);
+        assert_eq!(edit.message.as_deref(), Some("selected x"));
+        assert!(edit.dates.is_none());
+    }
+
+    #[test]
+    fn plain_replacement_uses_original_unicode_boundaries_and_literal_text() {
+        let mut app = App {
+            commit_msg_before_input: "fix".into(),
+            commit_msg_after_input: "$1".into(),
+            ..App::default()
+        };
+        let regex = app.message_regex().unwrap().unwrap();
+        assert_eq!(app.apply_message_filter(&regex, "İfix FIX"), "İ$1 FIX");
+        app.search_all_matches = true;
+        assert_eq!(app.apply_message_filter(&regex, "İfix FIX"), "İ$1 $1");
+
+        app.use_regex_filter = true;
+        app.commit_msg_before_input = "(fix)".into();
+        app.commit_msg_after_input = "<$1>".into();
+        let regex = app.message_regex().unwrap().unwrap();
+        assert_eq!(app.apply_message_filter(&regex, "İfix FIX"), "İ<fix> <FIX>");
+    }
+
+    #[test]
+    fn date_adjustment_crosses_years_clamps_months_and_then_adds_days() {
+        let january = commit(1, "january", date("2025-01-15T12:00:00Z"));
+        let month_end = commit(2, "month end", date("2024-01-31T12:00:00Z"));
+        let mut app = App {
+            date_adjustment_month: -1,
+            ..App::default()
+        };
+        assert_eq!(
+            app.adjust_commit_dates(&january).unwrap().committer,
+            date("2024-12-15T12:00:00Z")
+        );
+
+        app.date_adjustment_month = 1;
+        assert_eq!(
+            app.adjust_commit_dates(&month_end).unwrap().committer,
+            date("2024-02-29T12:00:00Z")
+        );
+        app.date_adjustment_day = 1;
+        assert_eq!(
+            app.adjust_commit_dates(&month_end).unwrap().committer,
+            date("2024-03-01T12:00:00Z")
+        );
+        app.date_adjustment_year = i32::MAX;
+        assert!(app.adjust_commit_dates(&month_end).is_err());
     }
 }

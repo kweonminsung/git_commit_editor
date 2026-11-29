@@ -3,7 +3,7 @@ use ratatui::{
     layout::Alignment,
     style::{Color, Style},
     text::Line,
-    widgets::{Block, Borders, Clear, Paragraph},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
 };
 
 use super::util::popup_area;
@@ -21,8 +21,8 @@ pub fn render_popups(app: &App, frame: &mut Frame) {
     }
 
     // Confirm popup
-    if app.show_confirm_popup {
-        render_confirm_popup(app, frame);
+    if let Some(plan) = &app.pending_rewrite {
+        render_confirm_popup(app, frame, plan.signatures_removed);
     }
 
     // Help popup
@@ -79,39 +79,44 @@ fn render_edit_mode_select_popup(app: &App, frame: &mut Frame) {
 fn render_alert_popup(app: &App, frame: &mut Frame) {
     frame.render_widget(Clear, frame.area());
 
-    let area = popup_area(frame.area(), 50, 5);
-    let text = Paragraph::new(vec![
-        Line::from(app.alert_popup_message.clone()).centered(),
-        Line::from(""),
-        Line::from("(Press any key)"),
-    ])
-    .centered()
-    .block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(Line::from(" Alert ").centered()),
-    );
+    let area = popup_area(frame.area(), 70, 8);
+    let message = format!("{}\n\n(Press any key)", app.alert_popup_message);
+    let text = Paragraph::new(message)
+        .wrap(Wrap { trim: true })
+        .centered()
+        .block(
+            Block::new()
+                .borders(Borders::ALL)
+                .title(Line::from(" Alert ").centered()),
+        );
 
     frame.render_widget(text, area);
 }
 
-fn render_confirm_popup(app: &App, frame: &mut Frame) {
+fn render_confirm_popup(app: &App, frame: &mut Frame, signatures_removed: usize) {
     frame.render_widget(Clear, frame.area());
 
-    let area = popup_area(frame.area(), 40, 6);
-    let text = Paragraph::new(vec![
-        Line::from(app.confirm_popup_message.clone()).centered(),
+    let mut lines = vec![Line::from(app.confirm_popup_message.as_str())];
+    if signatures_removed > 0 {
+        lines.push(Line::from(format!(
+            "This removes signatures from {signatures_removed} commit(s)."
+        )));
+    }
+    lines.extend([
         Line::from(""),
-        Line::from("Enter: Confirm").centered(),
-        Line::from("Esc: Cancel").centered(),
-    ])
-    .centered()
-    .block(
-        Block::new()
-            .borders(Borders::ALL)
-            .title(Line::from(" Confirm ").centered())
-            .border_style(Style::default().fg(Color::Yellow)),
-    );
+        Line::from("Enter: Confirm"),
+        Line::from("Esc: Cancel"),
+    ]);
+    let area = popup_area(frame.area(), 60, lines.len() as u16 + 2);
+    let text = Paragraph::new(lines)
+        .wrap(Wrap { trim: true })
+        .centered()
+        .block(
+            Block::new()
+                .borders(Borders::ALL)
+                .title(Line::from(" Confirm ").centered())
+                .border_style(Style::default().fg(Color::Yellow)),
+        );
 
     frame.render_widget(text, area);
 }

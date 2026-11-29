@@ -1,4 +1,3 @@
-use chrono::Datelike;
 use ratatui::{
     Frame,
     layout::{
@@ -11,6 +10,7 @@ use ratatui::{
     text::Line,
     widgets::{Block, Borders, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation},
 };
+use std::borrow::Cow;
 
 use super::util::char_to_byte_index;
 use crate::ui::{
@@ -70,7 +70,7 @@ fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
         .map(|item| {
             let text = format!(
                 " ({}) {} | {}",
-                item.commit.id.chars().take(8).collect::<String>(),
+                &item.commit.id.to_string()[..8],
                 item.commit.date.format("%b %d %Y %H:%M:%S"),
                 item.commit.message
             );
@@ -92,7 +92,7 @@ fn render_graph_area(app: &mut App, frame: &mut Frame, area: Rect) {
             let index = start + i;
             let full_text = format!(
                 " ({}) {} | {}",
-                item.commit.id.chars().take(8).collect::<String>(),
+                &item.commit.id.to_string()[..8],
                 item.commit.date.format("%b %d %Y %H:%M:%S"),
                 item.commit.message
             );
@@ -178,7 +178,7 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
         .map(|item| {
             let text = format!(
                 " ({}) {} | {}",
-                item.commit.id.chars().take(8).collect::<String>(),
+                &item.commit.id.to_string()[..8],
                 item.commit.date.format("%b %d %Y %H:%M:%S"),
                 item.commit.message
             );
@@ -200,7 +200,7 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
             let index = start + i;
             let full_text = format!(
                 " ({}) {} | {}",
-                item.commit.id.chars().take(8).collect::<String>(),
+                &item.commit.id.to_string()[..8],
                 item.commit.date.format("%b %d %Y %H:%M:%S"),
                 item.commit.message
             );
@@ -243,61 +243,36 @@ fn render_graph_with_diff(app: &mut App, frame: &mut Frame, area: Rect) {
             ),
     );
 
-    // Apply filter to create changed items
+    let regex = if app.mode == Mode::EditMultipleMessage {
+        app.message_regex().ok().flatten()
+    } else {
+        None
+    };
     let changed_items: Vec<ListItem> = visible_commits
         .iter()
         .enumerate()
         .map(|(i, item)| {
             let index = start + i;
 
-            let (filtered_date, filtered_message, has_changes) = if item.selected {
+            let commit = &item.commit;
+            let mut date = Some(commit.date);
+            let mut message = Cow::Borrowed(commit.message.as_str());
+            if item.selected {
                 if app.mode == Mode::EditMultipleDate {
-                    // Apply date adjustment
-                    let adjusted_date = item.commit.date
-                        + chrono::Duration::days(app.date_adjustment_day as i64)
-                        + chrono::Duration::hours(app.date_adjustment_hour as i64)
-                        + chrono::Duration::minutes(app.date_adjustment_minute as i64)
-                        + chrono::Duration::seconds(app.date_adjustment_second as i64);
-
-                    // Apply year and month adjustments separately
-                    let adjusted_date =
-                        if app.date_adjustment_year != 0 || app.date_adjustment_month != 0 {
-                            let year = adjusted_date.year() + app.date_adjustment_year;
-                            let month = adjusted_date.month() as i32 + app.date_adjustment_month;
-
-                            let (final_year, final_month) = if month <= 0 {
-                                (year + (month - 12) / 12, ((month - 1) % 12 + 12) % 12 + 1)
-                            } else if month > 12 {
-                                (year + (month - 1) / 12, ((month - 1) % 12) + 1)
-                            } else {
-                                (year, month)
-                            };
-
-                            adjusted_date
-                                .with_year(final_year)
-                                .and_then(|d| d.with_month(final_month as u32))
-                                .unwrap_or(adjusted_date)
-                        } else {
-                            adjusted_date
-                        };
-
-                    let date_changed = adjusted_date != item.commit.date;
-                    (adjusted_date, item.commit.message.clone(), date_changed)
-                } else {
-                    // Apply message filter for EditMultipleMessage mode
-                    let filtered_msg = app.apply_message_filter(&item.commit.message);
-                    let message_changed = filtered_msg != item.commit.message;
-                    (item.commit.date, filtered_msg, message_changed)
+                    date = app
+                        .adjust_commit_dates(commit)
+                        .ok()
+                        .map(|dates| dates.committer);
+                } else if let Some(regex) = &regex {
+                    message = app.apply_message_filter(regex, &commit.message);
                 }
-            } else {
-                (item.commit.date, item.commit.message.clone(), false)
-            };
+            }
 
-            let full_text = format!(
-                " {} | {}",
-                filtered_date.format("%b %d %Y %H:%M:%S"),
-                filtered_message
-            );
+            let has_changes = date != Some(commit.date) || message != commit.message;
+            let date_text = date
+                .map(|date| date.format("%b %d %Y %H:%M:%S").to_string())
+                .unwrap_or_else(|| "Date out of range".into());
+            let full_text = format!(" {date_text} | {message}");
 
             // Apply horizontal scroll offset
             let text: String = full_text
@@ -688,7 +663,9 @@ fn render_footer_area(app: &App, frame: &mut Frame, area: Rect) {
 }
 
 fn render_edit_single_commit_area(app: &App, frame: &mut Frame, area: Rect) {
-    let commit = &app.commit_items[app.graph_area_vertical_scroll].commit;
+    let Some(commit) = &app.single_commit_target else {
+        return;
+    };
 
     let vertical = Layout::vertical([Length(3), Length(3), Length(3), Fill(1)]);
     let [info_area, message_area, date_time_area, _] = vertical.areas(area);
@@ -696,7 +673,7 @@ fn render_edit_single_commit_area(app: &App, frame: &mut Frame, area: Rect) {
     // Render commit info
     let commit_info = format!(
         "Editing Commit: ({}) {}",
-        commit.id.chars().take(8).collect::<String>(),
+        &commit.id.to_string()[..8],
         commit.date.format("%b %d %Y %H:%M:%S"),
     );
     let info_paragraph = Paragraph::new(vec![Line::from(""), Line::from(commit_info).centered()])
