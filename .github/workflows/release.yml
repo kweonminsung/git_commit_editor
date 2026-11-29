@@ -11,7 +11,7 @@ permissions:
 jobs:
   version:
     name: Validate the release version
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
@@ -108,7 +108,7 @@ jobs:
   assemble:
     name: Assemble the release assets
     needs: package
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Download packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -132,7 +132,7 @@ jobs:
     name: Publish the GitHub release
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [version, assemble]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
