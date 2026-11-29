@@ -52,7 +52,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame) -> DrawState {
             let label = if app.commit_items.is_empty() {
                 "Esc Quit  F1 Help"
             } else {
-                "Space Select  Enter Edit F1 Help"
+                "View Mode | F1 Help"
             };
             (
                 Some(commit_list::render(app, frame, list, None)),
@@ -63,11 +63,17 @@ pub(super) fn draw(app: &App, frame: &mut Frame) -> DrawState {
         Mode::EditSingleCommit(form) => {
             let [content, footer] = Layout::vertical([Fill(1), Length(1)]).areas(area);
             controls::render_single(form, frame, content);
-            (None, footer, "Enter Review  Tab Field  F1 Help")
+            let label = if area.width >= 38 {
+                "Edit Single Commit Mode | F1 Help"
+            } else {
+                "Edit Single Commit | F1 Help"
+            };
+            (None, footer, label)
         }
         Mode::EditMultipleMessage { focus } => {
             let [list, form, footer] =
-                Layout::vertical([Fill(1), Length(3), Length(1)]).areas(area);
+                Layout::vertical([Fill(1), Length(controls::MESSAGE_HEIGHT), Length(1)])
+                    .areas(area);
             let filter = app.message_form.compile_filter();
             controls::render_message(
                 &app.message_form,
@@ -79,8 +85,10 @@ pub(super) fn draw(app: &App, frame: &mut Frame) -> DrawState {
             let preview = Preview::Message(filter.as_ref().ok().and_then(Option::as_ref));
             let label = if filter.is_err() {
                 "Invalid regex  Enter Details"
+            } else if area.width >= 42 {
+                "Edit Multiple Message Mode | F1 Help"
             } else {
-                "Tab Focus  Enter Review  F1 Help"
+                "Edit Messages | F1 Help"
             };
             (
                 Some(commit_list::render(app, frame, list, Some(preview))),
@@ -89,13 +97,14 @@ pub(super) fn draw(app: &App, frame: &mut Frame) -> DrawState {
             )
         }
         Mode::EditMultipleDate { form, focus } => {
-            let [list, controls, footer] = Layout::vertical([
-                Fill(1),
-                Length(controls::date_height(area.width)),
-                Length(1),
-            ])
-            .areas(area);
+            let [list, controls, footer] =
+                Layout::vertical([Fill(1), Length(controls::DATE_HEIGHT), Length(1)]).areas(area);
             controls::render_date(form, *focus == PaneFocus::Form, frame, controls);
+            let label = if area.width >= 42 {
+                "Edit Multiple Date Mode | F1 Help"
+            } else {
+                "Edit Dates | F1 Help"
+            };
             (
                 Some(commit_list::render(
                     app,
@@ -104,11 +113,11 @@ pub(super) fn draw(app: &App, frame: &mut Frame) -> DrawState {
                     Some(Preview::Date(form)),
                 )),
                 footer,
-                "Tab Focus  Enter Review  F1 Help",
+                label,
             )
         }
     };
-    frame.render_widget(Line::from(label), footer);
+    frame.render_widget(Line::from(label).centered(), footer);
     DrawState {
         usable: true,
         list,
@@ -120,22 +129,21 @@ fn render_details(app: &App, frame: &mut Frame, area: Rect) {
     let details = if let Some(status) = &app.status {
         status.clone()
     } else if let Some(item) = app.commit_items.get(app.list_row) {
-        let date = item.commit.committer_date;
-        if area.width >= 44 {
+        let selected = app.count_selected_commits();
+        if area.width < commit_list::DATE_COLUMN_WIDTH {
             format!(
-                "{} selected  ·  {} UTC",
-                app.count_selected_commits(),
-                date.format("%Y-%m-%d %H:%M:%S")
+                "{selected} selected · {} UTC",
+                item.commit.committer_date.format("%Y-%m-%d")
             )
         } else {
-            format!(
-                "{} selected  ·  {} UTC",
-                app.count_selected_commits(),
-                date.format("%Y-%m-%d")
-            )
+            match selected {
+                0 => "No commits selected.".into(),
+                1 => "1 commit selected.".into(),
+                _ => format!("{selected} commits selected."),
+            }
         }
     } else {
         return;
     };
-    frame.render_widget(Line::from(details), area);
+    frame.render_widget(Line::from(details).centered(), area);
 }

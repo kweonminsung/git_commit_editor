@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use chrono::{DateTime, Utc};
 use ratatui::{
     Frame,
-    layout::{Constraint::Ratio, Layout, Rect},
+    layout::{Alignment, Constraint::Ratio, Layout, Rect},
     style::{Color, Style},
     text::Line,
     widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
@@ -18,7 +18,9 @@ use crate::ui::{
 };
 
 const NON_UTF8_MESSAGE: &str = "<non-UTF-8 message>";
-const ROW_MARKERS_WIDTH: usize = 4;
+const ROW_PADDING: &str = " ";
+const SIDE_BY_SIDE_WIDTH: u16 = 76;
+pub(super) const DATE_COLUMN_WIDTH: u16 = 76;
 
 pub(super) enum Preview<'a> {
     Message(Option<&'a MessageFilter<'a>>),
@@ -42,7 +44,7 @@ pub(super) fn render(
         None => (area, None),
         Some(_) => {
             let halves = [Ratio(1, 2); 2];
-            let [before, after] = if area.width >= 76 {
+            let [before, after] = if area.width >= SIDE_BY_SIDE_WIDTH || area.height < 6 {
                 Layout::horizontal(halves).areas(area)
             } else {
                 Layout::vertical(halves).areas(area)
@@ -64,9 +66,10 @@ pub(super) fn render(
         .clamp(app.list_row.saturating_sub(row_capacity - 1), app.list_row)
         .min(last_top);
     let last_row = (top + row_capacity).min(app.commit_items.len());
+    let show_date = preview.is_none() && before_area.width >= DATE_COLUMN_WIDTH;
     let rows: Vec<_> = app.commit_items[top..last_row]
         .iter()
-        .map(|item| render_row(&item.commit, item.selected, preview.as_ref()))
+        .map(|item| render_row(&item.commit, item.selected, show_date, preview.as_ref()))
         .collect();
 
     let width = usize::from(
@@ -75,7 +78,7 @@ pub(super) fn render(
             .min(after_area.unwrap_or(before_area).width)
             .saturating_sub(2),
     )
-    .saturating_sub(ROW_MARKERS_WIDTH);
+    .saturating_sub(ROW_PADDING.len() * 2);
     let content_width = rows
         .iter()
         .flat_map(|row| [&row.before, &row.after])
@@ -93,15 +96,10 @@ pub(super) fn render(
         focused_row: focused.then_some(app.list_row - top),
     };
     let (before_title, after_title) = match preview {
-        Some(Preview::Date(_)) => (
-            format!("Before (UTC) · {} selected", app.count_selected_commits()),
-            "After (UTC)",
-        ),
-        Some(Preview::Message(_)) => (
-            format!("Before · {} selected", app.count_selected_commits()),
-            "After",
-        ),
-        None => ("Commits".to_owned(), ""),
+        Some(Preview::Date(_)) => ("Before (UTC)", "After (UTC)"),
+        Some(Preview::Message(_)) => ("Before", "After"),
+        None if show_date => ("Commits (UTC)", ""),
+        None => ("Commits", ""),
     };
 
     let scroll_hint: String = [
@@ -113,7 +111,14 @@ pub(super) fn render(
     .into_iter()
     .filter_map(|(show, arrow)| show.then_some(arrow))
     .collect();
-    let mut before = list_block(&before_title);
+    let mut before = list_block(before_title);
+    if after_area.is_some() {
+        before = before.border_style(Style::default().fg(if focused {
+            Color::Yellow
+        } else {
+            Color::White
+        }));
+    }
     if !scroll_hint.is_empty() {
         before = before.title_bottom(Line::from(format!(" {scroll_hint} ")).right_aligned());
     }
@@ -136,7 +141,8 @@ pub(super) fn render(
             .iter()
             .enumerate()
             .map(|(index, row)| viewport.item(index, &row.after, row.selected, row.changed));
-        frame.render_widget(List::new(items).block(list_block(after_title)), area);
+        let after = list_block(after_title).border_style(Style::default().fg(Color::Green));
+        frame.render_widget(List::new(items).block(after), area);
     }
 
     ListScroll { top, column }
@@ -150,26 +156,27 @@ struct Viewport {
 
 impl Viewport {
     fn item(&self, index: usize, text: &str, selected: bool, changed: bool) -> ListItem<'static> {
-        let focused = Some(index) == self.focused_row;
-        let marker = if focused { '>' } else { ' ' };
-        let selection = if selected { '*' } else { ' ' };
-        let change = if changed { '+' } else { ' ' };
-        let line = text::window(text, self.column, self.width);
-        let style = if focused {
-            Style::default().fg(Color::Yellow)
+        let (background, foreground) = if Some(index) == self.focused_row {
+            (Color::Yellow, Color::Black)
         } else if changed {
-            Style::default().fg(Color::Green)
+            (Color::Green, Color::Black)
+        } else if selected {
+            (Color::Blue, Color::White)
         } else {
-            Style::default()
+            (Color::Reset, Color::Reset)
         };
-        ListItem::new(Line::styled(
-            format!("{marker}{selection}{change} {line}"),
-            style,
-        ))
+        let line = text::window(text, self.column, self.width);
+        ListItem::new(format!("{ROW_PADDING}{line}"))
+            .style(Style::default().bg(background).fg(foreground))
     }
 }
 
-fn render_row(commit: &CommitDetail, selected: bool, preview: Option<&Preview<'_>>) -> Row {
+fn render_row(
+    commit: &CommitDetail,
+    selected: bool,
+    show_date: bool,
+    preview: Option<&Preview<'_>>,
+) -> Row {
     let message = commit.message.as_deref().unwrap_or(NON_UTF8_MESSAGE);
     let subject = subject(message);
     let (before, after, changed) = match preview {
@@ -179,8 +186,14 @@ fn render_row(commit: &CommitDetail, selected: bool, preview: Option<&Preview<'_
             } else {
                 format!("[{}] ", commit.branch_names.join(", "))
             };
+            let id = commit.id.to_string();
+            let date = if show_date {
+                format!("{} | ", commit.committer_date.format("%b %d %Y %H:%M:%S"))
+            } else {
+                String::new()
+            };
             (
-                format!("({}) {branches}{subject}", &commit.id.to_string()[..8]),
+                format!("({}) {date}{branches}{subject}", &id[..8]),
                 String::new(),
                 false,
             )
@@ -265,4 +278,5 @@ fn list_block(title: &str) -> Block<'_> {
     Block::new()
         .borders(Borders::ALL)
         .title(format!(" {title} "))
+        .title_alignment(Alignment::Center)
 }

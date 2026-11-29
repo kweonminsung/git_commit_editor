@@ -48,7 +48,7 @@ proc select_commits {screen targets} {
 
 proc choose_mode {moves form_label} {
     send_keys "\r"
-    wait_for "Select edit mode"
+    wait_for "Select Edit Mode"
     send_keys "[string repeat "\033\[B" $moves]\r"
     wait_for $form_label
 }
@@ -98,7 +98,7 @@ if {[catch {
         paste_message {
             set target [lindex $arguments 0]
             select_commits $screen [list $target]
-            choose_mode 0 "Editing commit"
+            choose_mode 0 "Editing Commit:"
             send_keys " first paste line\rsecond paste line\r "
             wait_for "Ctrl+S Apply"
             send_keys "\003\003"
@@ -106,7 +106,7 @@ if {[catch {
             if {[exec git -C $repo rev-parse HEAD 2>@ stderr] ne $target} {
                 error "Unbracketed paste applied an edit"
             }
-            choose_mode 0 "Editing commit"
+            choose_mode 0 "Editing Commit:"
             send_keys "\033\[200~ pasted subject\r\n\r\n한글 body\033\[201~"
             send_keys "\r"
             wait_for "Ctrl+S Apply"
@@ -115,7 +115,7 @@ if {[catch {
         }
         narrow_confirm {
             select_commits $screen $arguments
-            choose_mode 0 "Editing commit"
+            choose_mode 0 "Editing Commit:"
             send_keys " edited\r"
             wait_for "1 signature removed"
             wait_for "Ctrl+S Apply"
@@ -126,7 +126,7 @@ if {[catch {
         single_message - cancel_rewrite - ref_conflict {
             set target [lindex $arguments 0]
             select_commits $screen [list $target]
-            choose_mode 0 "Editing commit"
+            choose_mode 0 "Editing Commit:"
             send_keys " edited\r"
             wait_for "Apply changes to commit [string range $target 0 7]?"
 
@@ -154,7 +154,7 @@ if {[catch {
         single_date {
             set target [lindex $arguments 0]
             select_commits $screen [list $target]
-            choose_mode 0 "Editing commit"
+            choose_mode 0 "Editing Commit:"
             send_keys "\033\[B\1770\033\[B\1779\r"
             wait_for "Apply changes to commit [string range $target 0 7]?"
             send_keys "\023"
@@ -162,7 +162,7 @@ if {[catch {
         }
         batch_message {
             select_commits $screen $arguments
-            choose_mode 0 "Replace"
+            choose_mode 0 "Replaced By"
             send_keys "[string repeat "\033\[B" 3]fix:\033\[Bchore:\r"
             wait_for "Apply changes to 2 commits?"
             send_keys "\023"
@@ -170,7 +170,7 @@ if {[catch {
         }
         regex_retry {
             send_keys "\001"
-            choose_mode 0 "Replace"
+            choose_mode 0 "Replaced By"
             send_keys " [string repeat "\033\[B" 3]\[\033\[Bchore: \$1\r"
             wait_for "Invalid search pattern:"
             set tip [exec git -C $repo rev-parse HEAD 2>@ stderr]
@@ -195,7 +195,7 @@ if {[catch {
         }
         shallow_boundary {
             select_commits $screen $arguments
-            choose_mode 0 "Editing commit"
+            choose_mode 0 "Editing Commit:"
             send_keys " edited\r"
             wait_for "Cannot rewrite shallow boundary commit"
             send_keys "\003\003"

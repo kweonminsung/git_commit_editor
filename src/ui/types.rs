@@ -35,7 +35,7 @@ impl Mode {
                 "Ctrl+A  Select or clear all",
                 "Enter  Choose an edit mode",
                 "Esc / Ctrl+C  Quit",
-                "> cursor   * selected",
+                "Yellow cursor · Blue selection",
             ],
             Self::EditSingleCommit(_) => &[
                 "↑/↓  Move between lines",
@@ -56,7 +56,8 @@ impl Mode {
                 "Case  Match case",
                 "Enter  Review changes",
                 "Esc / Ctrl+C  Cancel editing",
-                "> cursor   * selected   + changed",
+                "Yellow cursor · Blue selection",
+                "Green changed row",
             ],
             Self::EditMultipleDate { .. } => &[
                 "Tab  Switch preview and inputs",
@@ -64,7 +65,8 @@ impl Mode {
                 "↑/↓  Adjust value or move between commits",
                 "Enter  Review changes",
                 "Esc / Ctrl+C  Cancel editing",
-                "> cursor   * selected   + changed",
+                "Yellow cursor · Blue selection",
+                "Green changed row",
                 "Adjustments are calculated in UTC.",
             ],
         }

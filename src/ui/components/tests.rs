@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use git2::Oid;
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{Terminal, backend::TestBackend, style::Color};
 
 use super::*;
 use crate::git::CommitDetail;
@@ -49,8 +49,38 @@ fn list_keeps_its_first_row_while_moving_inside_the_viewport() {
     );
     app.list_row = 1;
     let (view, state) = screen(&app, 80, 12);
-    assert!(view.contains("(01010101) message 1"), "{view}");
+    assert!(
+        view.contains("(01010101)") && view.contains(" | message 1"),
+        "{view}"
+    );
     assert_eq!(state.list.unwrap().top, 0);
+}
+
+#[test]
+fn commit_rows_use_background_highlights_with_one_cell_of_padding() {
+    let mut app = App::default();
+    app.set_commits(vec![
+        commit(1, "selected"),
+        commit(2, "plain"),
+        commit(3, "focused"),
+    ]);
+    app.commit_items[0].selected = true;
+    app.commit_items[2].selected = true;
+
+    let mut terminal = Terminal::new(TestBackend::new(32, 10)).unwrap();
+    terminal
+        .draw(|frame| {
+            super::draw(&app, frame);
+        })
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[(1, 1)].symbol(), " ");
+    assert_eq!(buffer[(2, 1)].symbol(), "(");
+    assert_eq!(buffer[(2, 1)].fg, Color::White);
+    assert_eq!(buffer[(30, 1)].bg, Color::Blue);
+    assert_eq!(buffer[(2, 2)].bg, Color::Reset);
+    assert_eq!(buffer[(2, 3)].fg, Color::Black);
+    assert_eq!(buffer[(30, 3)].bg, Color::Yellow);
 }
 
 #[test]
@@ -69,18 +99,26 @@ fn narrow_batch_preview_shows_both_rows_and_scrolls_to_the_replacement() {
 
     let (view, state) = screen(&app, 32, 10);
     for expected in [
-        "Before · 1 selected",
+        "Before",
         "After",
-        "fix: original",
-        "*+ new text",
+        "fix: orig",
+        "│ new text",
         "Case",
-        ">Replace",
+        "Replaced By",
     ] {
         assert!(
             view.contains(expected),
             "{expected:?} missing from:\n{view}"
         );
     }
+    assert!(
+        view.lines().any(|line| {
+            line.contains("Filter by")
+                && line.contains("Replaced By")
+                && line.matches('┌').count() == 2
+        }),
+        "{view}"
+    );
     assert!(state.usable);
 
     app.list_column = usize::MAX;
@@ -98,7 +136,31 @@ fn multiline_editor_keeps_body_and_cursor_visible() {
     };
     let (view, _) = screen(&app, 32, 10);
     assert!(view.contains("Subject"), "{view}");
-    assert!(view.contains("-TAIL▏"), "{view}");
+    assert!(view.contains("-TAIL│"), "{view}");
+    assert!(
+        view.lines().any(|line| {
+            line.contains("Date") && line.contains("Time") && line.matches('┌').count() == 2
+        }),
+        "{view}"
+    );
+}
+
+#[test]
+fn date_editor_keeps_all_six_boxes_in_a_short_window() {
+    let app = App {
+        mode: Mode::EditMultipleDate {
+            form: Default::default(),
+            focus: PaneFocus::Form,
+        },
+        ..App::default()
+    };
+    let (view, _) = screen(&app, 32, 10);
+    assert!(
+        view.lines().any(|line| {
+            line.contains("Min") && line.contains("Sec") && line.matches('┌').count() == 6
+        }),
+        "{view}"
+    );
 }
 
 #[test]

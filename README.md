@@ -26,6 +26,12 @@ Run the binary from a Git repository to use the current directory.
 > [!WARNING]
 > Applying changes rewrites Git history and changes commit IDs.
 
+## Screenshots
+
+![Commit list with local branch names and two selected commits](assets/screenshots/commit-list.png)
+
+![Before and after preview for replacing commit message prefixes](assets/screenshots/bulk-preview.png)
+
 See the [build and test guide](build/BUILD.md) to build from source.
 
 [MIT License](LICENSE)
