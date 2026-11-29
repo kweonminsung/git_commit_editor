@@ -43,7 +43,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
-      - name: Run unit tests
+      - name: Run tests
         run: cargo test --locked
 
       - name: Test the library without the CLI

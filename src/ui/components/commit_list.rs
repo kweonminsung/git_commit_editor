@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 
 use chrono::{DateTime, Utc};
-use gitedit::CommitDetail;
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint::Ratio, Layout, Rect},
@@ -10,12 +9,12 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
 };
 
-use super::{ListScroll, text};
-use crate::ui::{
-    App, Mode,
+use super::super::{
+    App, CommitItem, Mode,
     forms::{DateForm, MessageFilter},
     types::PaneFocus,
 };
+use super::{ListScroll, text};
 
 const NON_UTF8_MESSAGE: &str = "<non-UTF-8 message>";
 const ROW_PADDING: &str = " ";
@@ -35,21 +34,21 @@ struct Row {
 }
 
 pub(super) fn render(
-    app: &App<'_>,
     frame: &mut Frame,
     area: Rect,
+    app: &App<'_>,
     preview: Option<Preview<'_>>,
 ) -> ListScroll {
     let (before_area, after_area) = match preview {
         None => (area, None),
         Some(_) => {
             let halves = [Ratio(1, 2); 2];
-            let [before, after] = if area.width >= SIDE_BY_SIDE_WIDTH || area.height < 6 {
+            let [before_area, after_area] = if area.width >= SIDE_BY_SIDE_WIDTH || area.height < 6 {
                 Layout::horizontal(halves).areas(area)
             } else {
                 Layout::vertical(halves).areas(area)
             };
-            (before, Some(after))
+            (before_area, Some(after_area))
         }
     };
 
@@ -69,7 +68,7 @@ pub(super) fn render(
     let show_date = preview.is_none() && before_area.width >= DATE_COLUMN_WIDTH;
     let rows: Vec<_> = app.commit_items[top..last_row]
         .iter()
-        .map(|item| render_row(&item.commit, item.selected, show_date, preview.as_ref()))
+        .map(|item| render_row(item, show_date, preview.as_ref()))
         .collect();
 
     let width = usize::from(
@@ -133,16 +132,16 @@ pub(super) fn render(
         let items = rows
             .iter()
             .enumerate()
-            .map(|(index, row)| viewport.item(index, &row.before, row.selected, false));
+            .map(|(index, row)| viewport.item(index, row, PreviewSide::Before));
         frame.render_widget(List::new(items).block(before), before_area);
     }
-    if let Some(area) = after_area {
+    if let Some(after_area) = after_area {
         let items = rows
             .iter()
             .enumerate()
-            .map(|(index, row)| viewport.item(index, &row.after, row.selected, row.changed));
+            .map(|(index, row)| viewport.item(index, row, PreviewSide::After));
         let after = list_block(after_title).border_style(Style::default().fg(Color::Green));
-        frame.render_widget(List::new(items).block(after), area);
+        frame.render_widget(List::new(items).block(after), after_area);
     }
 
     ListScroll { top, column }
@@ -154,13 +153,22 @@ struct Viewport {
     focused_row: Option<usize>,
 }
 
+enum PreviewSide {
+    Before,
+    After,
+}
+
 impl Viewport {
-    fn item(&self, index: usize, text: &str, selected: bool, changed: bool) -> ListItem<'static> {
+    fn item(&self, index: usize, row: &Row, side: PreviewSide) -> ListItem<'static> {
+        let (text, changed) = match side {
+            PreviewSide::Before => (&row.before, false),
+            PreviewSide::After => (&row.after, row.changed),
+        };
         let (background, foreground) = if Some(index) == self.focused_row {
             (Color::Yellow, Color::Black)
         } else if changed {
             (Color::Green, Color::Black)
-        } else if selected {
+        } else if row.selected {
             (Color::Blue, Color::White)
         } else {
             (Color::Reset, Color::Reset)
@@ -171,12 +179,9 @@ impl Viewport {
     }
 }
 
-fn render_row(
-    commit: &CommitDetail,
-    selected: bool,
-    show_date: bool,
-    preview: Option<&Preview<'_>>,
-) -> Row {
+fn render_row(item: &CommitItem, show_date: bool, preview: Option<&Preview<'_>>) -> Row {
+    let commit = &item.commit;
+    let selected = item.selected;
     let message = commit.message.as_deref().unwrap_or(NON_UTF8_MESSAGE);
     let subject = subject(message);
     let (before, after, changed) = match preview {
@@ -199,14 +204,14 @@ fn render_row(
             )
         }
         Some(Preview::Message(filter)) => {
-            let changed = filter
+            let changed_message = filter
                 .filter(|_| selected)
                 .and_then(|filter| filter.changed_message(commit.message.as_deref()));
-            let after = changed.as_deref().unwrap_or(message);
+            let after = changed_message.as_deref().unwrap_or(message);
             (
                 message_preview(message),
                 message_preview(after),
-                changed.is_some(),
+                changed_message.is_some(),
             )
         }
         Some(Preview::Date(form)) => {

@@ -1,9 +1,7 @@
 use std::io;
 
-use thiserror::Error;
-
-#[derive(Error, Debug)]
-pub enum Error {
+#[derive(Debug, thiserror::Error)]
+pub(super) enum Error {
     #[error("The specified path does not exist: {0}")]
     PathNotExists(String),
 

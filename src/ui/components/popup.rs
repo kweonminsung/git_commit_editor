@@ -6,13 +6,13 @@ use ratatui::{
     widgets::{Block, Borders, Clear, Padding, Paragraph, Wrap},
 };
 
-use super::text;
-use crate::ui::{
+use super::super::{
     App,
     app::{Dialog, EditChoice, EditMenu},
 };
+use super::text;
 
-pub(super) fn render(app: &App<'_>, frame: &mut Frame) -> usize {
+pub(super) fn render(frame: &mut Frame, app: &App<'_>) -> usize {
     let scroll = app.dialog_scroll;
     match &app.dialog {
         Some(Dialog::EditMode(menu)) => render_menu(frame, menu),
@@ -24,21 +24,24 @@ pub(super) fn render(app: &App<'_>, frame: &mut Frame) -> usize {
             render_panel(frame, panel("Alert"), 70, lines, "Esc Close", scroll)
         }
         Some(Dialog::Confirm { plan, message }) => {
-            let commits = plan.commit_count();
-            let branches = plan.branch_count();
-            let signatures = plan.signatures_removed();
+            let commit_count = plan.commit_count();
+            let branch_count = plan.branch_count();
+            let signature_count = plan.signatures_removed();
             let mut lines = vec![
                 Line::from(message.as_str()),
-                Line::from(format!("{} rewritten", count(commits, "commit", "commits"))),
+                Line::from(format!(
+                    "{} rewritten",
+                    count_label(commit_count, "commit", "commits")
+                )),
                 Line::from(format!(
                     "{} updated",
-                    count(branches, "local branch", "local branches")
+                    count_label(branch_count, "local branch", "local branches")
                 )),
             ];
-            if signatures != 0 {
+            if signature_count != 0 {
                 lines.push(Line::from(format!(
                     "{} removed",
-                    count(signatures, "signature", "signatures")
+                    count_label(signature_count, "signature", "signatures")
                 )));
             }
             render_panel(
@@ -108,14 +111,14 @@ fn render_panel(
     let width = preferred_width.min(bounds.width.saturating_sub(2));
     let height_limit = bounds.height.saturating_sub(2);
     let body = Paragraph::new(lines).centered().wrap(Wrap { trim: false });
-    let lines = body.line_count(width.saturating_sub(4));
-    let height = u16::try_from(lines.saturating_add(3))
+    let line_count = body.line_count(width.saturating_sub(4));
+    let height = u16::try_from(line_count.saturating_add(3))
         .unwrap_or(u16::MAX)
         .min(height_limit);
-    let area = centered(bounds, width, height);
+    let area = centered_area(bounds, width, height);
     let [body_area, footer_area] =
         Layout::vertical([Length(height - 3), Length(1)]).areas(block.inner(area));
-    let max_scroll = lines
+    let max_scroll = line_count
         .saturating_sub(usize::from(body_area.height))
         .min(usize::from(u16::MAX));
 
@@ -141,7 +144,7 @@ fn panel(title: &str) -> Block<'static> {
         .padding(Padding::horizontal(1))
 }
 
-fn centered(bounds: Rect, width: u16, height: u16) -> Rect {
+fn centered_area(bounds: Rect, width: u16, height: u16) -> Rect {
     let [vertical] = Layout::vertical([Length(height)])
         .flex(Flex::Center)
         .areas(bounds);
@@ -151,6 +154,6 @@ fn centered(bounds: Rect, width: u16, height: u16) -> Rect {
     area
 }
 
-fn count(value: usize, singular: &str, plural: &str) -> String {
-    format!("{value} {}", if value == 1 { singular } else { plural })
+fn count_label(count: usize, singular: &str, plural: &str) -> String {
+    format!("{count} {}", if count == 1 { singular } else { plural })
 }

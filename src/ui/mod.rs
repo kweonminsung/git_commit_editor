@@ -15,7 +15,7 @@ use crate::error::Error;
 use app::{Action, App};
 use types::{CommitItem, Mode};
 
-pub fn run(repository: &Repository) -> Result<(), Error> {
+pub(super) fn run(repository: &Repository) -> Result<(), Error> {
     let mut app = App::default();
     app.set_commits(load_commits(repository)?);
     let mut terminal = ratatui::try_init().map_err(|source| {
@@ -35,14 +35,14 @@ pub fn run(repository: &Repository) -> Result<(), Error> {
         let mut usable = false;
         terminal
             .draw(|frame| {
-                let layout = components::draw(&app, frame);
-                usable = layout.usable;
-                if let Some(list) = layout.list {
-                    app.list_top = list.top;
-                    app.list_column = list.column;
+                let render_state = components::render(frame, &app);
+                usable = render_state.usable;
+                if let Some(list_scroll) = render_state.list_scroll {
+                    app.list_top = list_scroll.top;
+                    app.list_column = list_scroll.column;
                 }
                 if usable {
-                    app.dialog_scroll = app.dialog_scroll.min(layout.dialog_max_scroll);
+                    app.dialog_scroll = app.dialog_scroll.min(render_state.dialog_max_scroll);
                 }
             })
             .map_err(Error::UiDraw)?;

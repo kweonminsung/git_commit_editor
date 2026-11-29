@@ -5,7 +5,7 @@ use std::{
 
 use git2::{ObjectType, Oid, Repository};
 
-use super::{CommitEdit, CommitId, Error, commit_object, references, walk_commits};
+use super::{CommitEdit, CommitId, Error, commit_object, references};
 
 #[cfg(test)]
 mod tests;
@@ -14,7 +14,7 @@ mod tests;
 pub struct RewritePlan<'repository> {
     repository: &'repository Repository,
     objects: Vec<(Oid, Vec<u8>)>,
-    references: Vec<references::ReferenceUpdate>,
+    ref_updates: Vec<references::ReferenceUpdate>,
     signatures_removed: usize,
 }
 
@@ -23,7 +23,7 @@ impl<'repository> RewritePlan<'repository> {
         repository: &'repository Repository,
         edits: impl IntoIterator<Item = CommitEdit>,
     ) -> Result<Self, Error> {
-        let mut edits_by_id = HashMap::new();
+        let mut edits_by_oid = HashMap::new();
         for edit in edits {
             let id = edit.id;
             if edit
@@ -39,7 +39,7 @@ impl<'repository> RewritePlan<'repository> {
             }) {
                 return Err(Error::InvalidEditTime(id));
             }
-            if edits_by_id.insert(id.0, edit).is_some() {
+            if edits_by_oid.insert(id.0, edit).is_some() {
                 return Err(Error::DuplicateEdit(id));
             }
         }
@@ -50,40 +50,40 @@ impl<'repository> RewritePlan<'repository> {
         let mut objects = Vec::new();
         let mut signatures_removed = 0;
 
-        for old_oid in walk_commits(repository, &branches)? {
+        for old_oid in super::walk_commits(repository, &branches)? {
             let old_oid = old_oid?;
-            let edit = edits_by_id.remove(&old_oid);
+            let edit = edits_by_oid.remove(&old_oid);
             if edit.is_none() && replacements.is_empty() {
                 continue;
             }
 
             let commit = repository.find_commit(old_oid)?;
-            let Some((bytes, removed_signature)) =
-                commit_object::rewrite(&commit, &odb, edit, &replacements)?
+            let Some(rewritten) = commit_object::rewrite(&commit, &odb, edit, &replacements)?
             else {
                 continue;
             };
-            let new_oid = Oid::hash_object(ObjectType::Commit, &bytes)?;
-            if new_oid != old_oid {
-                if shallow_roots.contains(&old_oid) {
-                    return Err(Error::ShallowBoundary(CommitId(old_oid)));
-                }
-                signatures_removed += usize::from(removed_signature);
-                replacements.insert(old_oid, new_oid);
-                objects.push((new_oid, bytes));
+            let new_oid = Oid::hash_object(ObjectType::Commit, &rewritten.bytes)?;
+            if new_oid == old_oid {
+                continue;
             }
+            if shallow_roots.contains(&old_oid) {
+                return Err(Error::ShallowBoundary(CommitId(old_oid)));
+            }
+            signatures_removed += usize::from(rewritten.signature_removed);
+            replacements.insert(old_oid, new_oid);
+            objects.push((new_oid, rewritten.bytes));
         }
-        if let Some(&oid) = edits_by_id.keys().next() {
+        if let Some(&oid) = edits_by_oid.keys().next() {
             return Err(Error::UnreachableCommit(CommitId(oid)));
         }
 
-        let references = branches
+        let ref_updates = branches
             .into_iter()
             .filter_map(|tip| {
                 replacements
                     .get(&tip.oid)
                     .map(|&new_oid| references::ReferenceUpdate {
-                        expected: tip,
+                        expected_tip: tip,
                         new_oid,
                     })
             })
@@ -92,14 +92,14 @@ impl<'repository> RewritePlan<'repository> {
         Ok(Self {
             repository,
             objects,
-            references,
+            ref_updates,
             signatures_removed,
         })
     }
 
     /// Whether applying the plan would leave all branches unchanged.
     pub fn is_empty(&self) -> bool {
-        self.references.is_empty()
+        self.ref_updates.is_empty()
     }
 
     /// Number of objects to write, including rewritten descendants.
@@ -109,14 +109,14 @@ impl<'repository> RewritePlan<'repository> {
 
     /// Number of local branches to update.
     pub fn branch_count(&self) -> usize {
-        self.references.len()
+        self.ref_updates.len()
     }
 
     /// Names of the local branches to update, with invalid UTF-8 displayed lossily.
     pub fn affected_branches(&self) -> impl Iterator<Item = String> + '_ {
-        self.references
+        self.ref_updates
             .iter()
-            .map(|update| update.expected.short_name())
+            .map(|update| update.expected_tip.short_name())
     }
 
     /// Number of rewritten commits that will lose signature data.
@@ -145,7 +145,7 @@ impl<'repository> RewritePlan<'repository> {
             }
         }
 
-        references::update(self.repository, &self.references)
+        references::update(self.repository, &self.ref_updates)
     }
 }
 

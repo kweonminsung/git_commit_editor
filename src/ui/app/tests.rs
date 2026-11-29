@@ -100,9 +100,9 @@ fn edit_menu_only_cycles_applicable_modes() {
     let mut menu = EditMenu::new(2).unwrap();
     assert_eq!(menu.choices(), &[EditChoice::Message, EditChoice::Date]);
     assert_eq!(menu.selected(), EditChoice::Message);
-    menu.move_selection(KeyCode::Up);
+    menu.move_selection(Direction::Previous);
     assert_eq!(menu.selected(), EditChoice::Date);
-    menu.move_selection(KeyCode::Down);
+    menu.move_selection(Direction::Next);
     assert_eq!(menu.selected(), EditChoice::Message);
 }
 

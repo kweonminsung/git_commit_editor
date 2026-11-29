@@ -34,10 +34,10 @@ if [[ ! -x $binary ]]; then
     exit 1
 fi
 
-git_environment=$(git rev-parse --local-env-vars)
-while IFS= read -r variable; do
-    unset "$variable"
-done <<< "$git_environment"
+git_env_vars=$(git rev-parse --local-env-vars)
+while IFS= read -r variable_name; do
+    unset "$variable_name"
+done <<< "$git_env_vars"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME='E2E Author' GIT_AUTHOR_EMAIL=author@example.invalid
 export GIT_COMMITTER_NAME='E2E Committer' GIT_COMMITTER_EMAIL=committer@example.invalid

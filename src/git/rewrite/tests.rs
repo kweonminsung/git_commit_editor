@@ -8,8 +8,7 @@ use std::{
 use chrono::DateTime;
 use git2::{Commit, RepositoryInitOptions, Signature, Time};
 
-use crate::CommitDates;
-
+use super::super::CommitDates;
 use super::*;
 
 static NEXT_REPOSITORY_ID: AtomicUsize = AtomicUsize::new(0);

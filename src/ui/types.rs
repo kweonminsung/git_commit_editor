@@ -80,6 +80,22 @@ pub(super) enum PaneFocus {
     Form,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Direction {
+    Previous,
+    Next,
+}
+
+impl Direction {
+    pub(super) fn cycle(self, index: usize, count: usize) -> usize {
+        let step = match self {
+            Self::Previous => count - 1,
+            Self::Next => 1,
+        };
+        (index + step) % count
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct CommitItem {
     pub(super) selected: bool,
